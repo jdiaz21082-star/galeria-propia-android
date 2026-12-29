@@ -1,7 +1,7 @@
 name: Build Android APK
 on:
   push:
-    branches: [main]
+    branches: [main, organizador-inteligente]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,12 +26,14 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK 35
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      # Keep the same debug signing key between builds so Android can update in place.
+      # Reuse the signing key cached by the stable main branch.
       - name: Restore persistent debug signing key
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: galeria-propia-debug-signing-key-v1
+          restore-keys: |
+            galeria-propia-debug-signing-key-
       - name: Ensure persistent debug signing key exists
         run: |
           mkdir -p "$HOME/.android"
@@ -40,10 +42,14 @@ jobs:
           fi
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
+      - name: Verify APK package and signing certificate
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -E "^package:"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: galeria-propia-android-0.6.0-debug
+          name: galeria-propia-android-${{ github.ref_name }}-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
