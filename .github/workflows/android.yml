@@ -26,6 +26,10 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK 35
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Inspect MobileFaceNet TFLite package
+        run: |
+          curl -fL --retry 3 "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/mobile_facenet/releases/v0.70.0/mobile_facenet-tflite-float.zip" -o /tmp/mobilefacenet.zip
+          unzip -l /tmp/mobilefacenet.zip
       # Reuse the signing key cached by the stable main branch.
       - name: Restore persistent debug signing key
         uses: actions/cache@v4
