@@ -88,7 +88,7 @@ public class MainActivity extends Activity {
         });
         if(hasPermission())loadPhotos(); else requestPermissions(new String[]{permission()},REQUEST);
     }
-    @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();if(smartOrganizer!=null)smartOrganizer.closeModels();}
+    @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();if(smartOrganizer!=null){smartOrganizer.closeModels();smartOrganizer.close();}}
     private String permission(){return Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_IMAGES:Manifest.permission.READ_EXTERNAL_STORAGE;}
     private boolean hasPermission(){return Build.VERSION.SDK_INT>=33?checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED:checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST&&hasPermission())loadPhotos();else Toast.makeText(this,"Autoriza el acceso a tus fotografías para continuar.",Toast.LENGTH_LONG).show();}
