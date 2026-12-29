@@ -228,7 +228,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;grid.setNumColumns(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
     }
     private void showSearch(){
-        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Buscar nombre, carpeta o fecha (AAAA-MM-DD)");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Ej.: nombre:foto carpeta:viaje fecha:2026-12-01");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
         new AlertDialog.Builder(this).setTitle("Buscar").setView(input).setPositiveButton("Buscar",(d,w)->{filter=input.getText().toString().trim().toLowerCase(Locale.ROOT);albumMode=false;updateHeader();adapter.notifyDataSetChanged();}).setNeutralButton("Limpiar",(d,w)->{filter="";adapter.notifyDataSetChanged();}).setNegativeButton("Cancelar",null).show();
     }
     private void chooseFolderToHide(){
@@ -286,7 +286,48 @@ public class MainActivity extends Activity {
     }
     private void about(){new AlertDialog.Builder(this).setTitle("Galería Propia").setMessage("Galería fotográfica local · Organizador en desarrollo\nInterfaz negro puro y carga optimizada de miniaturas.").setPositiveButton("Cerrar",null).show();}
     private void selectAll(){selected.clear();for(Photo p:photos)if(filter.isEmpty()||matches(p))selected.add(p.uri);adapter.notifyDataSetChanged();updateStatus();}
-    private boolean matches(Photo p){return (p.name!=null&&p.name.toLowerCase(Locale.ROOT).contains(filter))||p.folder.toLowerCase(Locale.ROOT).contains(filter);}
+    private boolean matches(Photo p){
+        if(filter==null||filter.trim().isEmpty())return true;
+        String q=filter.toLowerCase(Locale.ROOT).trim();
+        String[] terms=q.split("\\s+");
+        for(String term:terms){
+            int colon=term.indexOf(':');
+            if(colon>0){
+                String key=term.substring(0,colon),value=term.substring(colon+1);
+                if("nombre".equals(key)||"name".equals(key)){
+                    if(p.name==null||!p.name.toLowerCase(Locale.ROOT).contains(value))return false;
+                }else if("carpeta".equals(key)||"album".equals(key)){
+                    if(!p.folder.toLowerCase(Locale.ROOT).contains(value))return false;
+                }else if("fecha".equals(key)||"date".equals(key)){
+                    String day=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date(p.date*1000));
+                    if(!day.equals(value))return false;
+                }else if("antes".equals(key)){
+                    try{long t=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).parse(value).getTime()/1000;if(p.date>=t)return false;}catch(Exception e){return false;}
+                }else if("despues".equals(key)){
+                    try{long t=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).parse(value).getTime()/1000;if(p.date<t)return false;}catch(Exception e){return false;}
+                }else if("mayor".equals(key)){
+                    long bytes=parseSize(value);if(bytes<0||p.size<=bytes)return false;
+                }else if("menor".equals(key)){
+                    long bytes=parseSize(value);if(bytes<0||p.size>=bytes)return false;
+                }else if(!termMatches(p,term))return false;
+            }else if(!termMatches(p,term))return false;
+        }
+        return true;
+    }
+    private boolean termMatches(Photo p,String term){
+        return (p.name!=null&&p.name.toLowerCase(Locale.ROOT).contains(term))
+            ||p.folder.toLowerCase(Locale.ROOT).contains(term);
+    }
+    private long parseSize(String value){
+        try{
+            String v=value.toUpperCase(Locale.ROOT).trim();
+            long factor=1;
+            if(v.endsWith("KB")){factor=1024;v=v.substring(0,v.length()-2);}
+            else if(v.endsWith("MB")){factor=1024L*1024;v=v.substring(0,v.length()-2);}
+            else if(v.endsWith("GB")){factor=1024L*1024*1024;v=v.substring(0,v.length()-2);}
+            return (long)(Double.parseDouble(v)*factor);
+        }catch(Exception e){return -1;}
+    }
     private void showDetails(){
         if(selected.size()!=1){Toast.makeText(this,"Mantén pulsada una fotografía para seleccionarla.",Toast.LENGTH_SHORT).show();return;}
         Uri chosen=selected.iterator().next();Photo p=null;
