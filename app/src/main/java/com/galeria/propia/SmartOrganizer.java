@@ -1,0 +1,159 @@
+package com.galeria.propia;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.util.Size;
+
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.label.ImageLabel;
+import com.google.mlkit.vision.label.ImageLabeler;
+import com.google.mlkit.vision.label.ImageLabeling;
+import com.google.mlkit.vision.label.defaults.ImageLabelerOptions;
+import com.google.mlkit.vision.face.Face;
+import com.google.mlkit.vision.face.FaceDetection;
+import com.google.mlkit.vision.face.FaceDetector;
+import com.google.mlkit.vision.face.FaceDetectorOptions;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/** Local-only image index. Photos are read from MediaStore and never uploaded. */
+public final class SmartOrganizer extends SQLiteOpenHelper {
+    public interface Callback { void onComplete(boolean ok, String message); }
+    private static final String DB_NAME = "smart_gallery_index.db";
+    private static final int DB_VERSION = 1;
+    private final Context app;
+    private final ImageLabeler labeler;
+    private final FaceDetector faceDetector;
+
+    public SmartOrganizer(Context context) {
+        super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
+        app = context.getApplicationContext();
+        labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS);
+        FaceDetectorOptions options = new FaceDetectorOptions.Builder()
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
+                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+                .build();
+        faceDetector = FaceDetection.getClient(options);
+    }
+
+    @Override public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE photo_index(uri TEXT PRIMARY KEY, labels TEXT NOT NULL, faces INTEGER NOT NULL, color TEXT NOT NULL, analyzed_at INTEGER NOT NULL)");
+    }
+    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) { }
+
+    public void analyze(Uri uri, Callback callback) {
+        try {
+            InputImage input = InputImage.fromFilePath(app, uri);
+            labeler.process(input)
+                .addOnSuccessListener(labels -> faceDetector.process(input)
+                    .addOnSuccessListener(faces -> {
+                        StringBuilder tags = new StringBuilder();
+                        for (ImageLabel label : labels) {
+                            if (label.getConfidence() >= 0.55f) {
+                                if (tags.length() > 0) tags.append("|");
+                                tags.append(label.getText().toLowerCase(Locale.ROOT));
+                            }
+                        }
+                        String color = dominantColor(uri);
+                        save(uri.toString(), tags.toString(), faces.size(), color);
+                        if (callback != null) callback.onComplete(true, "Analizada");
+                    })
+                    .addOnFailureListener(e -> {
+                        save(uri.toString(), join(labels), 0, dominantColor(uri));
+                        if (callback != null) callback.onComplete(true, "Analizada sin detección facial");
+                    }))
+                .addOnFailureListener(e -> {
+                    if (callback != null) callback.onComplete(false, e.getMessage());
+                });
+        } catch (Exception e) {
+            if (callback != null) callback.onComplete(false, e.getMessage());
+        }
+    }
+
+    private String join(List<ImageLabel> labels) {
+        StringBuilder out = new StringBuilder();
+        for (ImageLabel label : labels) if (label.getConfidence() >= 0.55f) {
+            if (out.length() > 0) out.append("|");
+            out.append(label.getText().toLowerCase(Locale.ROOT));
+        }
+        return out.toString();
+    }
+
+    private void save(String uri, String labels, int faces, String color) {
+        ContentValues values = new ContentValues();
+        values.put("uri", uri); values.put("labels", labels);
+        values.put("faces", faces); values.put("color", color);
+        values.put("analyzed_at", System.currentTimeMillis());
+        getWritableDatabase().insertWithOnConflict("photo_index", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public boolean isIndexed(String uri) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM photo_index WHERE uri=?", new String[]{uri})) {
+            return c.moveToFirst();
+        }
+    }
+
+    public boolean matches(String uri, String field, String value) {
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT labels,faces,color FROM photo_index WHERE uri=?", new String[]{uri})) {
+            if (!c.moveToFirst()) return false;
+            String labels = c.getString(0) == null ? "" : c.getString(0);
+            int faces = c.getInt(1);
+            String color = c.getString(2) == null ? "" : c.getString(2);
+            String v = value.toLowerCase(Locale.ROOT);
+            if ("contenido".equals(field) || "objeto".equals(field) || "ropa".equals(field))
+                return labels.contains(v);
+            if ("color".equals(field)) return color.contains(v);
+            if ("rostros".equals(field)) return faces > 0 && ("si".equals(v) || "sí".equals(v) || "true".equals(v) || String.valueOf(faces).equals(v));
+            return false;
+        }
+    }
+
+    public int indexedCount() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM photo_index", null)) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
+    private String dominantColor(Uri uri) {
+        Bitmap bitmap = null;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 29)
+                bitmap = app.getContentResolver().loadThumbnail(uri, new Size(48, 48), null);
+            else try (java.io.InputStream in = app.getContentResolver().openInputStream(uri)) {
+                BitmapFactory.Options opts = new BitmapFactory.Options(); opts.inSampleSize = 16;
+                bitmap = BitmapFactory.decodeStream(in, null, opts);
+            }
+            if (bitmap == null) return "desconocido";
+            long red=0, green=0, blue=0, count=0;
+            int step=Math.max(1, Math.min(bitmap.getWidth(), bitmap.getHeight())/24);
+            for(int y=0;y<bitmap.getHeight();y+=step) for(int x=0;x<bitmap.getWidth();x+=step) {
+                int p=bitmap.getPixel(x,y); red+=(p>>16)&255; green+=(p>>8)&255; blue+=p&255; count++;
+            }
+            if(count==0)return "desconocido";
+            int r=(int)(red/count),g=(int)(green/count),b=(int)(blue/count);
+            if(Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b))<24) {
+                int avg=(r+g+b)/3; return avg<55?"negro":avg>205?"blanco":"gris";
+            }
+            if(r>g*1.22 && r>b*1.22)return "rojo";
+            if(g>r*1.18 && g>b*1.12)return "verde";
+            if(b>r*1.18 && b>g*1.10)return "azul";
+            if(r>150 && g>105 && b<100)return "amarillo";
+            if(r>150 && b>130)return "rosado";
+            if(r>g*1.12 && g>b*1.12)return "naranja";
+            return "multicolor";
+        } catch(Exception e) { return "desconocido"; }
+        finally { if(bitmap!=null) bitmap.recycle(); }
+    }
+
+    public void closeModels() { labeler.close(); faceDetector.close(); }
+}
