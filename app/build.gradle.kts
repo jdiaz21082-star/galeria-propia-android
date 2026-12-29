@@ -7,7 +7,13 @@ android {
         applicationId = "com.galeria.propia"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.6.0"
+        versionCode = 8
+        versionName = "0.7.0-dev"
     }
+}
+
+dependencies {
+    // Bundled on-device ML Kit models: analysis stays on the phone.
+    implementation("com.google.mlkit:image-labeling:17.0.9")
+    implementation("com.google.mlkit:face-detection:16.1.7")
 }
