@@ -45,6 +45,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -76,6 +77,8 @@ public class MainActivity extends Activity {
     private static final int HIDE_FOLDER_REQUEST=42;
     private static final String PREFS="gallery_hidden_folders";
     private String pendingFolderName="";
+    private long personFilterId=-1;
+    private String personFilterName="";
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -165,12 +168,20 @@ public class MainActivity extends Activity {
         if(this.albumMode!=albumsMode || !this.filter.equals(newFilter)){
             history.push(new NavState(this.albumMode,this.filter));
         }
-        this.albumMode=albumsMode;this.filter=newFilter;selected.clear();selectedAlbums.clear();
+        this.albumMode=albumsMode;this.filter=newFilter;personFilterId=-1;personFilterName="";selected.clear();selectedAlbums.clear();
         updateHeader();adapter.notifyDataSetChanged();
     }
     @Override public void onBackPressed(){
         if(!selected.isEmpty()){
             selected.clear();adapter.notifyDataSetChanged();updateStatus();return;
+        }
+        if(!selectedAlbums.isEmpty()){
+            selectedAlbums.clear();adapter.notifyDataSetChanged();updateStatus();return;
+        }
+        if(personFilterId>=0){
+            personFilterId=-1;personFilterName="";
+            if(!history.isEmpty()){NavState previous=history.pop();albumMode=previous.albumMode;filter=previous.filter;}
+            updateHeader();adapter.notifyDataSetChanged();return;
         }
         if(!history.isEmpty()){
             NavState previous=history.pop();albumMode=previous.albumMode;filter=previous.filter;
@@ -182,7 +193,7 @@ public class MainActivity extends Activity {
     }
     private void updateHeader(){
         rebuildVisiblePhotos();
-        title.setText(albumMode?"Álbumes":"Galería");
+        title.setText(personFilterId>=0?personFilterName:(albumMode?"Álbumes":"Galería"));
         photosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);
         photosTab.setBackgroundColor(albumMode?BLACK:0xff245b56);
         albumsTab.setBackgroundColor(albumMode?0xff245b56:BLACK);
@@ -215,7 +226,7 @@ public class MainActivity extends Activity {
     private HashSet<Uri> photoUris(){HashSet<Uri>s=new HashSet<>();for(Photo p:photos)s.add(p.uri);return s;}
     private void rebuildVisiblePhotos(){
         visiblePhotos.clear();
-        if(!albumMode)for(Photo p:photos)if(filter.isEmpty()||matches(p))visiblePhotos.add(p);
+        if(!albumMode)for(Photo p:photos)if(personFilterId>=0?smartOrganizer.matchesPerson(p.uri.toString(),personFilterId):(filter.isEmpty()||matches(p)))visiblePhotos.add(p);
     }
     private void applySort(){
         Comparator<Photo> comp;
@@ -226,10 +237,10 @@ public class MainActivity extends Activity {
     }
     private void showMainMenu(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
-        String[] items={"Fotografías","Álbumes","Buscar","Organizador inteligente: analizar fotos","Estado del organizador","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
+        String[] items={"Fotografías","Álbumes","Buscar","Organizador inteligente: analizar fotos","Personas","Estado del organizador","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
         for(int i=0;i<items.length;i++)pm.getMenu().add(0,i,i,items[i]);
         pm.setOnMenuItemClickListener(item->{switch(item.getItemId()){
-            case 0:setMode(false);return true;case 1:setMode(true);return true;case 2:showSearch();return true;case 3:startSmartIndex();return true;case 4:showIndexStatus();return true;case 5:showSort(anchor);return true;case 6:chooseColumns();return true;case 7:loadPhotos();return true;case 8:about();return true;}return false;});
+            case 0:setMode(false);return true;case 1:setMode(true);return true;case 2:showSearch();return true;case 3:startSmartIndex();return true;case 4:showPeople();return true;case 5:showIndexStatus();return true;case 6:showSort(anchor);return true;case 7:chooseColumns();return true;case 8:loadPhotos();return true;case 9:about();return true;}return false;});
         pm.show();
     }
     private void showOptions(View anchor){
@@ -316,6 +327,46 @@ public class MainActivity extends Activity {
     }
     private void about(){new AlertDialog.Builder(this).setTitle("Galería Propia").setMessage("Galería fotográfica local · Organizador en desarrollo\nInterfaz negro puro y carga optimizada de miniaturas.").setPositiveButton("Cerrar",null).show();}
     private void selectAll(){selected.clear();for(Photo p:photos)if(filter.isEmpty()||matches(p))selected.add(p.uri);adapter.notifyDataSetChanged();updateStatus();}
+    private void showPeople(){
+        List<SmartOrganizer.Person> people=smartOrganizer.getPeople();
+        if(people.isEmpty()){
+            new AlertDialog.Builder(this).setTitle("Personas")
+                .setMessage("Todavía no hay rostros agrupados. Ejecuta primero el análisis del organizador inteligente.")
+                .setPositiveButton("Cerrar",null).show();
+            return;
+        }
+        String[] labels=new String[people.size()];
+        for(int i=0;i<people.size();i++){
+            SmartOrganizer.Person p=people.get(i);
+            labels[i]=p.displayName()+" · "+p.photoCount+" fotografías";
+        }
+        new AlertDialog.Builder(this).setTitle("Personas detectadas")
+            .setItems(labels,(dialog,which)->showPersonActions(people.get(which))).setNegativeButton("Cerrar",null).show();
+    }
+    private void showPersonActions(SmartOrganizer.Person person){
+        String[] actions={"Ver fotografías","Asignar o cambiar nombre"};
+        new AlertDialog.Builder(this).setTitle(person.displayName()+" · "+person.photoCount+" fotografías")
+            .setItems(actions,(dialog,which)->{
+                if(which==0){
+                    history.push(new NavState(albumMode,filter));
+                    personFilterId=person.id;
+                    personFilterName=person.displayName();
+                    albumMode=false;filter="";
+                    updateHeader();adapter.notifyDataSetChanged();
+                }else{
+                    EditText name=new EditText(this);
+                    name.setSingleLine(true);name.setHint("Nombre de la persona");
+                    name.setText(person.name);name.setTextColor(WHITE);
+                    new AlertDialog.Builder(this).setTitle("Asignar nombre").setView(name)
+                        .setPositiveButton("Guardar",(d,w)->{
+                            String value=name.getText().toString().trim();
+                            if(!value.isEmpty())smartOrganizer.renamePerson(person.id,value);
+                            showPeople();
+                        }).setNegativeButton("Cancelar",null).show();
+                }
+            }).setNegativeButton("Cerrar",null).show();
+    }
+
     private void showIndexStatus(){
         int count=smartOrganizer.indexedCount();
         new AlertDialog.Builder(this).setTitle("Organizador inteligente")
@@ -343,10 +394,10 @@ public class MainActivity extends Activity {
             main.post(()->analyzeNext(index+1));return;
         }
         if(indexingDialog!=null)indexingDialog.setMessage("Analizando "+(index+1)+" de "+indexingTotal+"…");
-        smartOrganizer.analyze(p.uri,(ok,message)->{
+        smartOrganizer.analyze(p.uri,(ok,message)->main.post(()->{
             indexingDone++;if(indexingDialog!=null)indexingDialog.setProgress(indexingDone);
             analyzeNext(index+1);
-        });
+        }));
     }
     private boolean matches(Photo p){
         if(filter==null||filter.trim().isEmpty())return true;
