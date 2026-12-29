@@ -9,6 +9,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.util.Size;
+import androidx.exifinterface.media.ExifInterface;
 
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.label.ImageLabel;
@@ -28,7 +29,7 @@ import java.util.Locale;
 public final class SmartOrganizer extends SQLiteOpenHelper {
     public interface Callback { void onComplete(boolean ok, String message); }
     private static final String DB_NAME = "smart_gallery_index.db";
-    private static final int DB_VERSION = 1;
+    private static final int DB_VERSION = 2;
     private final Context app;
     private final ImageLabeler labeler;
     private final FaceDetector faceDetector;
@@ -46,7 +47,7 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE photo_index(uri TEXT PRIMARY KEY, labels TEXT NOT NULL, faces INTEGER NOT NULL, color TEXT NOT NULL, analyzed_at INTEGER NOT NULL)");
+        db.execSQL("CREATE TABLE photo_index(uri TEXT PRIMARY KEY, labels TEXT NOT NULL, faces INTEGER NOT NULL, color TEXT NOT NULL, gps TEXT NOT NULL, analyzed_at INTEGER NOT NULL)");
     }
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) { }
 
@@ -64,11 +65,11 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
                             }
                         }
                         String color = dominantColor(uri);
-                        save(uri.toString(), tags.toString(), faces.size(), color);
+                        save(uri.toString(), tags.toString(), faces.size(), color, readGps(uri));
                         if (callback != null) callback.onComplete(true, "Analizada");
                     })
                     .addOnFailureListener(e -> {
-                        save(uri.toString(), join(labels), 0, dominantColor(uri));
+                        save(uri.toString(), join(labels), 0, dominantColor(uri), readGps(uri));
                         if (callback != null) callback.onComplete(true, "Analizada sin detección facial");
                     }))
                 .addOnFailureListener(e -> {
@@ -88,10 +89,10 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
         return out.toString();
     }
 
-    private void save(String uri, String labels, int faces, String color) {
+    private void save(String uri, String labels, int faces, String color, String gps) {
         ContentValues values = new ContentValues();
         values.put("uri", uri); values.put("labels", labels);
-        values.put("faces", faces); values.put("color", color);
+        values.put("faces", faces); values.put("color", color); values.put("gps", gps == null ? "" : gps);
         values.put("analyzed_at", System.currentTimeMillis());
         getWritableDatabase().insertWithOnConflict("photo_index", null, values, SQLiteDatabase.CONFLICT_REPLACE);
     }
@@ -104,15 +105,17 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
 
     public boolean matches(String uri, String field, String value) {
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT labels,faces,color FROM photo_index WHERE uri=?", new String[]{uri})) {
+                "SELECT labels,faces,color,gps FROM photo_index WHERE uri=?", new String[]{uri})) {
             if (!c.moveToFirst()) return false;
             String labels = c.getString(0) == null ? "" : c.getString(0);
             int faces = c.getInt(1);
             String color = c.getString(2) == null ? "" : c.getString(2);
+            String gps = c.getString(3) == null ? "" : c.getString(3);
             String v = value.toLowerCase(Locale.ROOT);
             if ("contenido".equals(field) || "objeto".equals(field) || "ropa".equals(field))
                 return labels.contains(v);
             if ("color".equals(field)) return color.contains(v);
+            if ("ubicacion".equals(field) || "gps".equals(field)) return !gps.isEmpty() && gps.contains(v);
             if ("rostros".equals(field)) return faces > 0 && ("si".equals(v) || "sí".equals(v) || "true".equals(v) || String.valueOf(faces).equals(v));
             return false;
         }
@@ -122,6 +125,15 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM photo_index", null)) {
             return c.moveToFirst() ? c.getInt(0) : 0;
         }
+    }
+
+    private String readGps(Uri uri) {
+        try (java.io.InputStream in = app.getContentResolver().openInputStream(uri)) {
+            if (in == null) return "";
+            ExifInterface exif = new ExifInterface(in);
+            float[] coords = new float[2];
+            return exif.getLatLong(coords) ? String.format(Locale.ROOT, "%.5f,%.5f", coords[0], coords[1]) : "";
+        } catch (Exception e) { return ""; }
     }
 
     private String dominantColor(Uri uri) {
