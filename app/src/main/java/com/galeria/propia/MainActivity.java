@@ -180,13 +180,13 @@ public class MainActivity extends Activity {
         loader.execute(()->{
             ArrayList<Photo> found=new ArrayList<>();ArrayList<Album> foundAlbums=new ArrayList<>();
             Uri collection=MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-            String[] projection={MediaStore.Images.Media._ID,MediaStore.Images.Media.DISPLAY_NAME,MediaStore.Images.Media.DATE_ADDED,MediaStore.Images.Media.SIZE,MediaStore.Images.Media.BUCKET_DISPLAY_NAME,MediaStore.Images.Media.BUCKET_ID,MediaStore.Images.Media.WIDTH,MediaStore.Images.Media.HEIGHT,MediaStore.Images.Media.LATITUDE,MediaStore.Images.Media.LONGITUDE};
+            String[] projection={MediaStore.Images.Media._ID,MediaStore.Images.Media.DISPLAY_NAME,MediaStore.Images.Media.DATE_ADDED,MediaStore.Images.Media.DATE_TAKEN,MediaStore.Images.Media.SIZE,MediaStore.Images.Media.BUCKET_DISPLAY_NAME,MediaStore.Images.Media.BUCKET_ID,MediaStore.Images.Media.WIDTH,MediaStore.Images.Media.HEIGHT,MediaStore.Images.Media.LATITUDE,MediaStore.Images.Media.LONGITUDE};
             try(Cursor c=getContentResolver().query(collection,projection,null,null,MediaStore.Images.Media.DATE_ADDED+" DESC")){
-                if(c!=null){int id=c.getColumnIndexOrThrow(MediaStore.Images.Media._ID),name=c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME),date=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED),size=c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE),bucket=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME),bid=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID),width=c.getColumnIndex(MediaStore.Images.Media.WIDTH),height=c.getColumnIndex(MediaStore.Images.Media.HEIGHT),lat=c.getColumnIndex(MediaStore.Images.Media.LATITUDE),lon=c.getColumnIndex(MediaStore.Images.Media.LONGITUDE);
+                if(c!=null){int id=c.getColumnIndexOrThrow(MediaStore.Images.Media._ID),name=c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME),date=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED),taken=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN),size=c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE),bucket=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME),bid=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID),width=c.getColumnIndex(MediaStore.Images.Media.WIDTH),height=c.getColumnIndex(MediaStore.Images.Media.HEIGHT),lat=c.getColumnIndex(MediaStore.Images.Media.LATITUDE),lon=c.getColumnIndex(MediaStore.Images.Media.LONGITUDE);
                     java.util.LinkedHashMap<String,Album> map=new java.util.LinkedHashMap<>();
                     while(c.moveToNext()){
                         Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));String folder=c.getString(bucket);if(folder==null||folder.isEmpty())folder="Otras fotografías";
-                        String location=(lat>=0&&lon>=0&&!c.isNull(lat)&&!c.isNull(lon))?c.getString(lat)+","+c.getString(lon):"";\n                        Photo ph=new Photo(uri,c.getString(name),c.getLong(date),c.getLong(size),folder,width>=0&&!c.isNull(width)?c.getInt(width):0,height>=0&&!c.isNull(height)?c.getInt(height):0,location);found.add(ph);
+                        String location=(lat>=0&&lon>=0&&!c.isNull(lat)&&!c.isNull(lon))?c.getString(lat)+","+c.getString(lon):"";\n                        Photo ph=new Photo(uri,c.getString(name),(c.getLong(taken)>0?c.getLong(taken)/1000:c.getLong(date)),c.getLong(size),folder,width>=0&&!c.isNull(width)?c.getInt(width):0,height>=0&&!c.isNull(height)?c.getInt(height):0,location);found.add(ph);
                         String key=c.getString(bid);if(key==null)key=folder;
                         Album a=map.get(key);if(a==null){a=new Album(key,folder,uri);map.put(key,a);}a.count++;
                     }foundAlbums.addAll(map.values());
@@ -233,7 +233,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;grid.setNumColumns(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
     }
     private void showSearch(){
-        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("nombre:foto carpeta:viaje fecha:2026-12-01 color:azul contenido:perro");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("nombre:foto fecha:AAAA-MM-DD contenido:perro color:azul");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
         new AlertDialog.Builder(this).setTitle("Buscar").setView(input).setPositiveButton("Buscar",(d,w)->{filter=input.getText().toString().trim().toLowerCase(Locale.ROOT);albumMode=false;updateHeader();adapter.notifyDataSetChanged();}).setNeutralButton("Limpiar",(d,w)->{filter="";adapter.notifyDataSetChanged();}).setNegativeButton("Cancelar",null).show();
     }
     private void chooseFolderToHide(){
@@ -335,7 +335,7 @@ public class MainActivity extends Activity {
                     if(p.name==null||!p.name.toLowerCase(Locale.ROOT).contains(value))return false;
                 }else if("carpeta".equals(key)||"album".equals(key)){
                     if(!p.folder.toLowerCase(Locale.ROOT).contains(value))return false;
-                }else if("fecha".equals(key)||"date".equals(key)){
+                }else if("fecha".equals(key)||"date".equals(key)||"evento".equals(key)){
                     String day=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date(p.date*1000));
                     if(!day.equals(value))return false;
                 }else if("antes".equals(key)){
