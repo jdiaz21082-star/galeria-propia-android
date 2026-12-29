@@ -168,7 +168,8 @@ public class MainActivity extends Activity {
         if(!filter.isEmpty()){filter="";updateHeader();adapter.notifyDataSetChanged();return;}
         super.onBackPressed();
     }
-    private void updateHeader(){\n        rebuildVisiblePhotos();
+    private void updateHeader(){
+        rebuildVisiblePhotos();
         title.setText(albumMode?"Álbumes":"Galería");
         photosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);
         photosTab.setBackgroundColor(albumMode?BLACK:0xff245b56);
@@ -188,7 +189,8 @@ public class MainActivity extends Activity {
                     java.util.LinkedHashMap<String,Album> map=new java.util.LinkedHashMap<>();
                     while(c.moveToNext()){
                         Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));String folder=c.getString(bucket);if(folder==null||folder.isEmpty())folder="Otras fotografías";
-                        String location=(lat>=0&&lon>=0&&!c.isNull(lat)&&!c.isNull(lon))?c.getString(lat)+","+c.getString(lon):"";\n                        Photo ph=new Photo(uri,c.getString(name),(c.getLong(taken)>0?c.getLong(taken)/1000:c.getLong(date)),c.getLong(size),folder,width>=0&&!c.isNull(width)?c.getInt(width):0,height>=0&&!c.isNull(height)?c.getInt(height):0,location);found.add(ph);
+                        String location=(lat>=0&&lon>=0&&!c.isNull(lat)&&!c.isNull(lon))?c.getString(lat)+","+c.getString(lon):"";
+                        Photo ph=new Photo(uri,c.getString(name),(c.getLong(taken)>0?c.getLong(taken)/1000:c.getLong(date)),c.getLong(size),folder,width>=0&&!c.isNull(width)?c.getInt(width):0,height>=0&&!c.isNull(height)?c.getInt(height):0,location);found.add(ph);
                         String key=c.getString(bid);if(key==null)key=folder;
                         Album a=map.get(key);if(a==null){a=new Album(key,folder,uri);map.put(key,a);}a.count++;
                     }foundAlbums.addAll(map.values());
@@ -199,7 +201,11 @@ public class MainActivity extends Activity {
         });
     }
     private HashSet<Uri> photoUris(){HashSet<Uri>s=new HashSet<>();for(Photo p:photos)s.add(p.uri);return s;}
-    private void rebuildVisiblePhotos(){\n        visiblePhotos.clear();\n        if(!albumMode)for(Photo p:photos)if(filter.isEmpty()||matches(p))visiblePhotos.add(p);\n    }\n    private void applySort(){
+    private void rebuildVisiblePhotos(){
+        visiblePhotos.clear();
+        if(!albumMode)for(Photo p:photos)if(filter.isEmpty()||matches(p))visiblePhotos.add(p);
+    }
+    private void applySort(){
         Comparator<Photo> comp;
         if("name".equals(sort))comp=Comparator.comparing(p->p.name==null?"":p.name.toLowerCase(Locale.ROOT));
         else if("size".equals(sort))comp=Comparator.comparingLong(p->p.size);
@@ -216,7 +222,12 @@ public class MainActivity extends Activity {
     }
     private void showOptions(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
-        if(albumMode){\n            pm.getMenu().add("Seleccionar todos los álbumes").setOnMenuItemClickListener(i->{for(Album a:albums)selectedAlbums.add(a.id);adapter.notifyDataSetChanged();updateStatus();return true;});\n            pm.getMenu().add("Ocultar carpeta seleccionada…").setOnMenuItemClickListener(i->{chooseFolderToHide();return true;});\n            pm.getMenu().add("Cancelar selección").setOnMenuItemClickListener(i->{selectedAlbums.clear();adapter.notifyDataSetChanged();updateStatus();return true;});\n        }\n        pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
+        if(albumMode){
+            pm.getMenu().add("Seleccionar todos los álbumes").setOnMenuItemClickListener(i->{for(Album a:albums)selectedAlbums.add(a.id);adapter.notifyDataSetChanged();updateStatus();return true;});
+            pm.getMenu().add("Ocultar carpeta seleccionada…").setOnMenuItemClickListener(i->{chooseFolderToHide();return true;});
+            pm.getMenu().add("Cancelar selección").setOnMenuItemClickListener(i->{selectedAlbums.clear();adapter.notifyDataSetChanged();updateStatus();return true;});
+        }
+        pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
         pm.getMenu().add("Compartir seleccionadas").setOnMenuItemClickListener(i->{shareSelected();return true;});
         pm.getMenu().add("Detalles de fotografía").setOnMenuItemClickListener(i->{showDetails();return true;});
         pm.getMenu().add("Cancelar selección").setOnMenuItemClickListener(i->{selected.clear();adapter.notifyDataSetChanged();updateStatus();return true;});
@@ -388,8 +399,8 @@ public class MainActivity extends Activity {
         Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("image/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(selected));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir fotografías"));
     }
     private class PhotoAdapter extends BaseAdapter{
-        @Override public int getCount(){if(albumMode)return albums.size();int n=0;for(Photo p:photos)if(filter.isEmpty()||matches(p))n++;return n;}
-        @Override public Object getItem(int pos){if(albumMode)return albums.get(pos);for(Photo p:photos)if(filter.isEmpty()||matches(p)){if(pos--==0)return p;}return null;}
+        @Override public int getCount(){return albumMode?albums.size():visiblePhotos.size();}
+        @Override public Object getItem(int pos){return albumMode?albums.get(pos):visiblePhotos.get(pos);}
         @Override public long getItemId(int p){return p;}
         @Override public View getView(int pos,View convert,ViewGroup parent){
             FrameLayout cell=convert instanceof FrameLayout?(FrameLayout)convert:new FrameLayout(MainActivity.this);
@@ -398,7 +409,8 @@ public class MainActivity extends Activity {
                 label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));}
             image=(ImageView)cell.getChildAt(0);label=(TextView)cell.getChildAt(1);
             if(albumMode){
-                Album a=albums.get(pos);label.setVisibility(View.VISIBLE);label.setText(a.name+" · "+a.count);\n                cell.setBackgroundColor(selectedAlbums.contains(a.id)?0xff164a46:BLACK);
+                Album a=albums.get(pos);label.setVisibility(View.VISIBLE);label.setText(a.name+" · "+a.count);
+                cell.setBackgroundColor(selectedAlbums.contains(a.id)?0xff164a46:BLACK);
                 loadThumb(a.cover,image);
                 cell.setOnClickListener(v->navigateTo(false,a.name.toLowerCase(Locale.ROOT)));
                 cell.setOnLongClickListener(null);
