@@ -88,11 +88,23 @@ public class MainActivity extends Activity {
                 columns=Math.max(2,Math.min(7,next)); grid.setNumColumns(columns); adapter.notifyDataSetChanged(); return true;
             }
         });
-        if(hasPermission())loadPhotos(); else requestPermissions(new String[]{permission()},REQUEST);
+        if(hasPermission())loadPhotos(); else requestGalleryPermissions();
     }
     @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();if(smartOrganizer!=null){smartOrganizer.closeModels();smartOrganizer.close();}}
     private String permission(){return Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_IMAGES:Manifest.permission.READ_EXTERNAL_STORAGE;}
-    private boolean hasPermission(){return Build.VERSION.SDK_INT>=33?checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED:checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;}
+    private boolean hasPermission(){
+        if(Build.VERSION.SDK_INT>=34)
+            return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)==PackageManager.PERMISSION_GRANTED;
+        return Build.VERSION.SDK_INT>=33
+            ? checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
+            : checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;
+    }
+    private void requestGalleryPermissions(){
+        if(Build.VERSION.SDK_INT>=34)
+            requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED},REQUEST);
+        else requestPermissions(new String[]{permission()},REQUEST);
+    }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST&&hasPermission())loadPhotos();else Toast.makeText(this,"Autoriza el acceso a tus fotografías para continuar.",Toast.LENGTH_LONG).show();}
 
     private TextView text(String value,int size,int color){
@@ -153,7 +165,7 @@ public class MainActivity extends Activity {
         if(this.albumMode!=albumsMode || !this.filter.equals(newFilter)){
             history.push(new NavState(this.albumMode,this.filter));
         }
-        this.albumMode=albumsMode;this.filter=newFilter;selected.clear();
+        this.albumMode=albumsMode;this.filter=newFilter;selected.clear();selectedAlbums.clear();
         updateHeader();adapter.notifyDataSetChanged();
     }
     @Override public void onBackPressed(){
@@ -190,7 +202,7 @@ public class MainActivity extends Activity {
                     while(c.moveToNext()){
                         Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));String folder=c.getString(bucket);if(folder==null||folder.isEmpty())folder="Otras fotografías";
                         String location=(lat>=0&&lon>=0&&!c.isNull(lat)&&!c.isNull(lon))?c.getString(lat)+","+c.getString(lon):"";
-                        Photo ph=new Photo(uri,c.getString(name),(c.getLong(taken)>0?c.getLong(taken)/1000:c.getLong(date)),c.getLong(size),folder,width>=0&&!c.isNull(width)?c.getInt(width):0,height>=0&&!c.isNull(height)?c.getInt(height):0,location);found.add(ph);
+                        Photo ph=new Photo(uri,c.getString(name),(c.getLong(taken)>0?c.getLong(taken)/1000:c.getLong(date)),c.getLong(size),folder,c.getString(bid),width>=0&&!c.isNull(width)?c.getInt(width):0,height>=0&&!c.isNull(height)?c.getInt(height):0,location);found.add(ph);
                         String key=c.getString(bid);if(key==null)key=folder;
                         Album a=map.get(key);if(a==null){a=new Album(key,folder,uri);map.put(key,a);}a.count++;
                     }foundAlbums.addAll(map.values());
@@ -338,6 +350,7 @@ public class MainActivity extends Activity {
     }
     private boolean matches(Photo p){
         if(filter==null||filter.trim().isEmpty())return true;
+        if(filter.startsWith("bucket:"))return p.bucketId!=null&&p.bucketId.equals(filter.substring(7));
         String q=filter.toLowerCase(Locale.ROOT).trim();
         String[] terms=q.split("\\s+");
         for(String term:terms){
@@ -412,8 +425,16 @@ public class MainActivity extends Activity {
                 Album a=albums.get(pos);label.setVisibility(View.VISIBLE);label.setText(a.name+" · "+a.count);
                 cell.setBackgroundColor(selectedAlbums.contains(a.id)?0xff164a46:BLACK);
                 loadThumb(a.cover,image);
-                cell.setOnClickListener(v->navigateTo(false,a.name.toLowerCase(Locale.ROOT)));
-                cell.setOnLongClickListener(null);
+                cell.setOnClickListener(v->{
+                    if(!selectedAlbums.isEmpty()){
+                        if(selectedAlbums.contains(a.id))selectedAlbums.remove(a.id);else selectedAlbums.add(a.id);
+                        notifyDataSetChanged();updateStatus();
+                    }else navigateTo(false,"bucket:"+a.id);
+                });
+                cell.setOnLongClickListener(v->{
+                    if(selectedAlbums.contains(a.id))selectedAlbums.remove(a.id);else selectedAlbums.add(a.id);
+                    notifyDataSetChanged();updateStatus();return true;
+                });
             }else{
                 Photo p=(Photo)getItem(pos);if(p==null)return cell;Uri uri=p.uri;
                 label.setVisibility(View.GONE);
@@ -433,6 +454,6 @@ public class MainActivity extends Activity {
         });
     }
     private static class NavState{final boolean albumMode;final String filter;NavState(boolean a,String f){albumMode=a;filter=f;}}
-    private static class Photo{final Uri uri;final String name,folder,location;final long date,size;final int width,height;Photo(Uri u,String n,long d,long s,String f,int w,int h,String loc){uri=u;name=n;date=d;size=s;folder=f;width=w;height=h;location=loc;}}
+    private static class Photo{final Uri uri;final String name,folder,bucketId,location;final long date,size;final int width,height;Photo(Uri u,String n,long d,long s,String f,String b,int w,int h,String loc){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;width=w;height=h;location=loc;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
 }
