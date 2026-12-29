@@ -1,0 +1,17 @@
+# Galería Propia — versión fuente 0.3.0
+
+Aplicación Android nativa original. QuickPic se utiliza únicamente como referencia funcional; no se clona su código ni su interfaz.
+
+## Funciones incluidas
+- Galería de fotografías consultada mediante MediaStore.
+- Vista de álbumes/carpetas y entrada a cada álbum.
+- Ordenación ascendente y descendente por fecha.
+- Ajuste de densidad de cuadrícula mediante pellizco (2 a 7 columnas).
+- Selección múltiple, información y compartir fotografías.
+- Permisos iniciales de lectura para Android 13, 14 y 15.
+
+## Pendiente
+El acceso parcial de Android 14/15, optimización de miniaturas, visor avanzado, gestión de archivos, editor y organizador inteligente local requieren desarrollo y pruebas posteriores.
+
+## Compilación
+Android Gradle Plugin 8.9.2, compileSdk 35, minSdk 26. No se declara APK compilado ni probado hasta que GitHub Actions termine correctamente.
