@@ -24,6 +24,7 @@ import com.google.mlkit.vision.face.FaceDetectorOptions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Local-only image index. Photos are read from MediaStore and never uploaded. */
 public final class SmartOrganizer extends SQLiteOpenHelper {
@@ -33,6 +34,7 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
     private final Context app;
     private final ImageLabeler labeler;
     private final FaceDetector faceDetector;
+    private final ConcurrentHashMap<String, Record> memory = new ConcurrentHashMap<>();
 
     public SmartOrganizer(Context context) {
         super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
@@ -95,30 +97,36 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
         values.put("faces", faces); values.put("color", color); values.put("gps", gps == null ? "" : gps);
         values.put("analyzed_at", System.currentTimeMillis());
         getWritableDatabase().insertWithOnConflict("photo_index", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+        memory.put(uri, new Record(labels, faces, color, gps == null ? "" : gps));
     }
 
     public boolean isIndexed(String uri) {
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM photo_index WHERE uri=?", new String[]{uri})) {
-            return c.moveToFirst();
+        if (memory.containsKey(uri)) return true;
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT labels,faces,color,gps FROM photo_index WHERE uri=?", new String[]{uri})) {
+            if (!c.moveToFirst()) return false;
+            memory.put(uri, new Record(c.getString(0), c.getInt(1), c.getString(2), c.getString(3)));
+            return true;
         }
     }
 
     public boolean matches(String uri, String field, String value) {
-        try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT labels,faces,color,gps FROM photo_index WHERE uri=?", new String[]{uri})) {
-            if (!c.moveToFirst()) return false;
-            String labels = c.getString(0) == null ? "" : c.getString(0);
-            int faces = c.getInt(1);
-            String color = c.getString(2) == null ? "" : c.getString(2);
-            String gps = c.getString(3) == null ? "" : c.getString(3);
-            String v = translate(value.toLowerCase(Locale.ROOT));
-            if ("contenido".equals(field) || "objeto".equals(field) || "ropa".equals(field))
-                return labels.contains(v);
-            if ("color".equals(field)) return color.contains(v);
-            if ("ubicacion".equals(field) || "gps".equals(field)) return !gps.isEmpty() && gps.contains(v);
-            if ("rostros".equals(field)) return faces > 0 && ("si".equals(v) || "sí".equals(v) || "true".equals(v) || String.valueOf(faces).equals(v));
-            return false;
+        Record record = memory.get(uri);
+        if (record == null) {
+            try (Cursor c = getReadableDatabase().rawQuery(
+                    "SELECT labels,faces,color,gps FROM photo_index WHERE uri=?", new String[]{uri})) {
+                if (!c.moveToFirst()) return false;
+                record = new Record(c.getString(0), c.getInt(1), c.getString(2), c.getString(3));
+                memory.put(uri, record);
+            }
         }
+        String v = translate(value.toLowerCase(Locale.ROOT));
+        if ("contenido".equals(field) || "objeto".equals(field) || "ropa".equals(field))
+            return record.labels.contains(v);
+        if ("color".equals(field)) return record.color.contains(v);
+        if ("ubicacion".equals(field) || "gps".equals(field)) return !record.gps.isEmpty() && record.gps.contains(v);
+        if ("rostros".equals(field))
+            return record.faces > 0 && ("si".equals(v) || "sí".equals(v) || "true".equals(v) || String.valueOf(record.faces).equals(v));
+        return false;
     }
 
     private String translate(String word) {
@@ -135,6 +143,11 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
         };
         for (String[] pair : aliases) if (pair[0].equals(word)) return pair[1];
         return word;
+    }
+
+    private static final class Record {
+        final String labels,color,gps; final int faces;
+        Record(String l,int f,String c,String g){labels=l==null?"":l;faces=f;color=c==null?"":c;gps=g==null?"":g;}
     }
 
     public int indexedCount() {
