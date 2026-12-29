@@ -134,12 +134,13 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
             {"persona","person"}, {"personas","person"}, {"gente","person"},
             {"perro","dog"}, {"perros","dog"}, {"gato","cat"}, {"gatos","cat"},
             {"auto","car"}, {"carro","car"}, {"coche","car"}, {"vehiculo","vehicle"},
-            {"camisa","shirt"}, {"camiseta","shirt"}, {"ropa","clothing"},
-            {"pantalon","pants"}, {"vestido","dress"}, {"zapato","shoe"}, {"zapatos","shoe"},
-            {"uniforme","uniform"}, {"arbol","tree"}, {"flor","flower"},
+            {"pie","foot"}, {"pies","foot"}, {"tacon","high heel"}, {"tacones","high heel"},
+            {"sandalia","sandal"}, {"sandalias","sandal"}, {"zapato","shoe"}, {"zapatos","shoe"},
+            {"arbol","tree"}, {"flor","flower"}, {"barco","boat"}, {"barcos","boat"},
+            {"cama","bed"}, {"habitacion","bedroom"}, {"cuarto","bedroom"}, {"centrocomercial","shopping mall"}, {"centro_comercial","shopping mall"},
             {"comida","food"}, {"playa","beach"}, {"cielo","sky"}, {"edificio","building"},
             {"bicicleta","bicycle"}, {"telefono","mobile phone"}, {"mesa","table"},
-            {"silla","chair"}, {"agua","water"}, {"montana","mountain"}, {"montaña","mountain"}
+            {"silla","chair"}, {"agua","water"}, {"montana","mountain"}, {"montaña","mountain"}, {"campo","field"}, {"playa","beach"}, {"centro comercial","shopping mall"}, {"persona","person"}
         };
         for (String[] pair : aliases) if (pair[0].equals(word)) return pair[1];
         return word;
