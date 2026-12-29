@@ -34,6 +34,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.graphics.Color;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Date;
+import java.text.DateFormat;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -46,6 +49,7 @@ public class MainActivity extends Activity {
     private final ArrayList<Photo> photos=new ArrayList<>();
     private final ArrayList<Album> albums=new ArrayList<>();
     private final HashSet<Uri> selected=new HashSet<>();
+    private final ArrayDeque<NavState> history=new ArrayDeque<>();
     private final ExecutorService loader=Executors.newFixedThreadPool(3);
     private final Handler main=new Handler(Looper.getMainLooper());
     private final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(24*1024*1024){
@@ -87,8 +91,17 @@ public class MainActivity extends Activity {
         TextView menu=text("☰",27,WHITE);bar.addView(menu,new LinearLayout.LayoutParams(48,52));
         menu.setOnClickListener(v->showMainMenu(menu));
         title=text("Galería",23,WHITE);bar.addView(title,new LinearLayout.LayoutParams(0,52,1));
-        TextView search=text("⌕",30,WHITE);bar.addView(search,new LinearLayout.LayoutParams(44,52));search.setOnClickListener(v->showSearch());
-        TextView more=text("⋮",28,WHITE);bar.addView(more,new LinearLayout.LayoutParams(36,52));more.setOnClickListener(v->showOptions(more));
+        TextView search=text("⌕",30,WHITE);
+        LinearLayout.LayoutParams searchLp=new LinearLayout.LayoutParams(50,52);
+        searchLp.rightMargin=12;
+        bar.addView(search,searchLp);
+        search.setGravity(Gravity.CENTER);
+        search.setOnClickListener(v->showSearch());
+        TextView more=text("⋮",28,WHITE);
+        LinearLayout.LayoutParams moreLp=new LinearLayout.LayoutParams(44,52);
+        bar.addView(more,moreLp);
+        more.setGravity(Gravity.CENTER);
+        more.setOnClickListener(v->showOptions(more));
         root.addView(bar);
         LinearLayout tabs=new LinearLayout(this);tabs.setPadding(12,0,12,0);
         photosTab=text("FOTOGRAFÍAS",12,ACCENT);photosTab.setGravity(Gravity.CENTER);photosTab.setPadding(12,12,12,12);
@@ -122,7 +135,26 @@ public class MainActivity extends Activity {
         root.requestApplyInsets();
         updateHeader();
     }
-    private void setMode(boolean albumsMode){albumMode=albumsMode;selected.clear();filter="";updateHeader();adapter.notifyDataSetChanged();}
+    private void setMode(boolean albumsMode){navigateTo(albumsMode,"");}
+    private void navigateTo(boolean albumsMode,String newFilter){
+        if(this.albumMode!=albumsMode || !this.filter.equals(newFilter)){
+            history.push(new NavState(this.albumMode,this.filter));
+        }
+        this.albumMode=albumsMode;this.filter=newFilter;selected.clear();
+        updateHeader();adapter.notifyDataSetChanged();
+    }
+    @Override public void onBackPressed(){
+        if(!selected.isEmpty()){
+            selected.clear();adapter.notifyDataSetChanged();updateStatus();return;
+        }
+        if(!history.isEmpty()){
+            NavState previous=history.pop();albumMode=previous.albumMode;filter=previous.filter;
+            updateHeader();adapter.notifyDataSetChanged();return;
+        }
+        if(albumMode){albumMode=false;filter="";updateHeader();adapter.notifyDataSetChanged();return;}
+        if(!filter.isEmpty()){filter="";updateHeader();adapter.notifyDataSetChanged();return;}
+        super.onBackPressed();
+    }
     private void updateHeader(){
         title.setText(albumMode?"Álbumes":"Galería");
         photosTab.setTextColor(albumMode?MUTED:ACCENT);albumsTab.setTextColor(albumMode?ACCENT:MUTED);
@@ -171,6 +203,7 @@ public class MainActivity extends Activity {
         PopupMenu pm=new PopupMenu(this,anchor);
         pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
         pm.getMenu().add("Compartir seleccionadas").setOnMenuItemClickListener(i->{shareSelected();return true;});
+        pm.getMenu().add("Detalles de fotografía").setOnMenuItemClickListener(i->{showDetails();return true;});
         pm.getMenu().add("Cancelar selección").setOnMenuItemClickListener(i->{selected.clear();adapter.notifyDataSetChanged();updateStatus();return true;});
         pm.getMenu().add("Ordenar").setOnMenuItemClickListener(i->{showSort(anchor);return true;});
         pm.getMenu().add("Actualizar").setOnMenuItemClickListener(i->{loadPhotos();return true;});
@@ -191,6 +224,14 @@ public class MainActivity extends Activity {
     private void about(){new AlertDialog.Builder(this).setTitle("Galería Propia").setMessage("Galería fotográfica local · Versión 0.4.0\nInterfaz negro puro y carga optimizada de miniaturas.").setPositiveButton("Cerrar",null).show();}
     private void selectAll(){selected.clear();for(Photo p:photos)if(filter.isEmpty()||matches(p))selected.add(p.uri);adapter.notifyDataSetChanged();updateStatus();}
     private boolean matches(Photo p){return (p.name!=null&&p.name.toLowerCase(Locale.ROOT).contains(filter))||p.folder.toLowerCase(Locale.ROOT).contains(filter);}
+    private void showDetails(){
+        if(selected.size()!=1){Toast.makeText(this,"Mantén pulsada una fotografía para seleccionarla.",Toast.LENGTH_SHORT).show();return;}
+        Uri chosen=selected.iterator().next();Photo p=null;
+        for(Photo item:photos)if(item.uri.equals(chosen)){p=item;break;}
+        if(p==null)return;
+        String details="Nombre: "+p.name+"\\nÁlbum: "+p.folder+"\\nFecha: "+DateFormat.getDateTimeInstance().format(new Date(p.date*1000))+"\\nTamaño: "+android.text.format.Formatter.formatShortFileSize(this,p.size);
+        new AlertDialog.Builder(this).setTitle("Detalles de fotografía").setMessage(details).setPositiveButton("Cerrar",null).show();
+    }
     private void shareSelected(){
         if(selected.isEmpty()){Toast.makeText(this,"Mantén pulsada una fotografía para seleccionarla.",Toast.LENGTH_SHORT).show();return;}
         Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("image/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(selected));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir fotografías"));
@@ -206,13 +247,13 @@ public class MainActivity extends Activity {
                 label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));}
             image=(ImageView)cell.getChildAt(0);label=(TextView)cell.getChildAt(1);
             if(albumMode){
-                Album a=albums.get(pos);label.setText(a.name+" · "+a.count);
+                Album a=albums.get(pos);label.setVisibility(View.VISIBLE);label.setText(a.name+" · "+a.count);
                 loadThumb(a.cover,image);
-                cell.setOnClickListener(v->{filter=a.name.toLowerCase(Locale.ROOT);albumMode=false;updateHeader();adapter.notifyDataSetChanged();});
+                cell.setOnClickListener(v->navigateTo(false,a.name.toLowerCase(Locale.ROOT)));
                 cell.setOnLongClickListener(null);
             }else{
                 Photo p=(Photo)getItem(pos);if(p==null)return cell;Uri uri=p.uri;
-                label.setText(p.name==null?"Fotografía":p.name);
+                label.setVisibility(View.GONE);
                 loadThumb(uri,image);
                 cell.setBackgroundColor(selected.contains(uri)?0xff164a46:BLACK);
                 cell.setOnLongClickListener(v->{if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();return true;});
@@ -228,6 +269,7 @@ public class MainActivity extends Activity {
             if(b!=null){cache.put(key,b);Bitmap result=b;main.post(()->{if(key.equals(target.getTag()))target.setImageBitmap(result);});}
         });
     }
+    private static class NavState{final boolean albumMode;final String filter;NavState(boolean a,String f){albumMode=a;filter=f;}}
     private static class Photo{final Uri uri;final String name,folder;final long date,size;Photo(Uri u,String n,long d,long s,String f){uri=u;name=n;date=d;size=s;folder=f;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
 }
