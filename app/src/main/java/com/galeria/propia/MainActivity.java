@@ -315,7 +315,7 @@ public class MainActivity extends Activity {
         Photo p=photos.get(index);
         if(smartOrganizer.isIndexed(p.uri.toString())){
             indexingDone++;if(indexingDialog!=null){indexingDialog.setProgress(indexingDone);indexingDialog.setMessage("Revisando "+indexingDone+" de "+indexingTotal);}
-            analyzeNext(index+1);return;
+            main.post(()->analyzeNext(index+1));return;
         }
         if(indexingDialog!=null)indexingDialog.setMessage("Analizando "+(index+1)+" de "+indexingTotal+"…");
         smartOrganizer.analyze(p.uri,(ok,message)->{
@@ -346,6 +346,14 @@ public class MainActivity extends Activity {
                     long bytes=parseSize(value);if(bytes<0||p.size<=bytes)return false;
                 }else if("menor".equals(key)){
                     long bytes=parseSize(value);if(bytes<0||p.size>=bytes)return false;
+                }else if("contenido".equals(key)||"objeto".equals(key)||"ropa".equals(key)||"color".equals(key)||"rostros".equals(key)){
+                    if(!smartOrganizer.matches(p.uri.toString(),key,value))return false;
+                }else if("ubicacion".equals(key)||"gps".equals(key)){
+                    if(!((p.location!=null&&p.location.toLowerCase(Locale.ROOT).contains(value))||smartOrganizer.matches(p.uri.toString(),"ubicacion",value)))return false;
+                }else if("ancho".equals(key)){
+                    try{if(p.width<Integer.parseInt(value))return false;}catch(Exception e){return false;}
+                }else if("alto".equals(key)){
+                    try{if(p.height<Integer.parseInt(value))return false;}catch(Exception e){return false;}
                 }else if(!termMatches(p,term))return false;
             }else if(!termMatches(p,term))return false;
         }
