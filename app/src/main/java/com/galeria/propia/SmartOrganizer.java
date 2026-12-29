@@ -111,7 +111,7 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
             int faces = c.getInt(1);
             String color = c.getString(2) == null ? "" : c.getString(2);
             String gps = c.getString(3) == null ? "" : c.getString(3);
-            String v = value.toLowerCase(Locale.ROOT);
+            String v = translate(value.toLowerCase(Locale.ROOT));
             if ("contenido".equals(field) || "objeto".equals(field) || "ropa".equals(field))
                 return labels.contains(v);
             if ("color".equals(field)) return color.contains(v);
@@ -119,6 +119,22 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
             if ("rostros".equals(field)) return faces > 0 && ("si".equals(v) || "sí".equals(v) || "true".equals(v) || String.valueOf(faces).equals(v));
             return false;
         }
+    }
+
+    private String translate(String word) {
+        String[][] aliases = {
+            {"persona","person"}, {"personas","person"}, {"gente","person"},
+            {"perro","dog"}, {"perros","dog"}, {"gato","cat"}, {"gatos","cat"},
+            {"auto","car"}, {"carro","car"}, {"coche","car"}, {"vehiculo","vehicle"},
+            {"camisa","shirt"}, {"camiseta","shirt"}, {"ropa","clothing"},
+            {"pantalon","pants"}, {"vestido","dress"}, {"zapato","shoe"}, {"zapatos","shoe"},
+            {"uniforme","uniform"}, {"arbol","tree"}, {"flor","flower"},
+            {"comida","food"}, {"playa","beach"}, {"cielo","sky"}, {"edificio","building"},
+            {"bicicleta","bicycle"}, {"telefono","mobile phone"}, {"mesa","table"},
+            {"silla","chair"}, {"agua","water"}, {"montana","mountain"}, {"montaña","mountain"}
+        };
+        for (String[] pair : aliases) if (pair[0].equals(word)) return pair[1];
+        return word;
     }
 
     public int indexedCount() {
