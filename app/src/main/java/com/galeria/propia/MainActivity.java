@@ -3,6 +3,7 @@ package com.galeria.propia;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.ProgressDialog;
 import android.content.ContentUris;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -55,6 +56,9 @@ public class MainActivity extends Activity {
     private final ArrayDeque<NavState> history=new ArrayDeque<>();
     private final ExecutorService loader=Executors.newFixedThreadPool(3);
     private final Handler main=new Handler(Looper.getMainLooper());
+    private SmartOrganizer smartOrganizer;
+    private ProgressDialog indexingDialog;
+    private int indexingTotal=0,indexingDone=0;
     private final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(24*1024*1024){
         @Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}
     };
@@ -73,6 +77,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        smartOrganizer=new SmartOrganizer(this);
         getWindow().setStatusBarColor(BLACK); getWindow().setNavigationBarColor(BLACK);
         buildUi();
         scaleDetector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
@@ -83,7 +88,7 @@ public class MainActivity extends Activity {
         });
         if(hasPermission())loadPhotos(); else requestPermissions(new String[]{permission()},REQUEST);
     }
-    @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();}
+    @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();if(smartOrganizer!=null)smartOrganizer.closeModels();}
     private String permission(){return Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_IMAGES:Manifest.permission.READ_EXTERNAL_STORAGE;}
     private boolean hasPermission(){return Build.VERSION.SDK_INT>=33?checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED:checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST&&hasPermission())loadPhotos();else Toast.makeText(this,"Autoriza el acceso a tus fotografías para continuar.",Toast.LENGTH_LONG).show();}
@@ -175,13 +180,13 @@ public class MainActivity extends Activity {
         loader.execute(()->{
             ArrayList<Photo> found=new ArrayList<>();ArrayList<Album> foundAlbums=new ArrayList<>();
             Uri collection=MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-            String[] projection={MediaStore.Images.Media._ID,MediaStore.Images.Media.DISPLAY_NAME,MediaStore.Images.Media.DATE_ADDED,MediaStore.Images.Media.SIZE,MediaStore.Images.Media.BUCKET_DISPLAY_NAME,MediaStore.Images.Media.BUCKET_ID};
+            String[] projection={MediaStore.Images.Media._ID,MediaStore.Images.Media.DISPLAY_NAME,MediaStore.Images.Media.DATE_ADDED,MediaStore.Images.Media.SIZE,MediaStore.Images.Media.BUCKET_DISPLAY_NAME,MediaStore.Images.Media.BUCKET_ID,MediaStore.Images.Media.WIDTH,MediaStore.Images.Media.HEIGHT,MediaStore.Images.Media.LATITUDE,MediaStore.Images.Media.LONGITUDE};
             try(Cursor c=getContentResolver().query(collection,projection,null,null,MediaStore.Images.Media.DATE_ADDED+" DESC")){
-                if(c!=null){int id=c.getColumnIndexOrThrow(MediaStore.Images.Media._ID),name=c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME),date=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED),size=c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE),bucket=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME),bid=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID);
+                if(c!=null){int id=c.getColumnIndexOrThrow(MediaStore.Images.Media._ID),name=c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME),date=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED),size=c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE),bucket=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME),bid=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID),width=c.getColumnIndex(MediaStore.Images.Media.WIDTH),height=c.getColumnIndex(MediaStore.Images.Media.HEIGHT),lat=c.getColumnIndex(MediaStore.Images.Media.LATITUDE),lon=c.getColumnIndex(MediaStore.Images.Media.LONGITUDE);
                     java.util.LinkedHashMap<String,Album> map=new java.util.LinkedHashMap<>();
                     while(c.moveToNext()){
                         Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));String folder=c.getString(bucket);if(folder==null||folder.isEmpty())folder="Otras fotografías";
-                        Photo ph=new Photo(uri,c.getString(name),c.getLong(date),c.getLong(size),folder);found.add(ph);
+                        String location=(lat>=0&&lon>=0&&!c.isNull(lat)&&!c.isNull(lon))?c.getString(lat)+","+c.getString(lon):"";\n                        Photo ph=new Photo(uri,c.getString(name),c.getLong(date),c.getLong(size),folder,width>=0&&!c.isNull(width)?c.getInt(width):0,height>=0&&!c.isNull(height)?c.getInt(height):0,location);found.add(ph);
                         String key=c.getString(bid);if(key==null)key=folder;
                         Album a=map.get(key);if(a==null){a=new Album(key,folder,uri);map.put(key,a);}a.count++;
                     }foundAlbums.addAll(map.values());
@@ -201,10 +206,10 @@ public class MainActivity extends Activity {
     }
     private void showMainMenu(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
-        String[] items={"Fotografías","Álbumes","Buscar","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
+        String[] items={"Fotografías","Álbumes","Buscar","Organizador inteligente: analizar fotos","Estado del organizador","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
         for(int i=0;i<items.length;i++)pm.getMenu().add(0,i,i,items[i]);
         pm.setOnMenuItemClickListener(item->{switch(item.getItemId()){
-            case 0:setMode(false);return true;case 1:setMode(true);return true;case 2:showSearch();return true;case 3:showSort(anchor);return true;case 4:chooseColumns();return true;case 5:loadPhotos();return true;case 6:about();return true;}return false;});
+            case 0:setMode(false);return true;case 1:setMode(true);return true;case 2:showSearch();return true;case 3:startSmartIndex();return true;case 4:showIndexStatus();return true;case 5:showSort(anchor);return true;case 6:chooseColumns();return true;case 7:loadPhotos();return true;case 8:about();return true;}return false;});
         pm.show();
     }
     private void showOptions(View anchor){
@@ -228,7 +233,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;grid.setNumColumns(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
     }
     private void showSearch(){
-        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Ej.: nombre:foto carpeta:viaje fecha:2026-12-01");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("nombre:foto carpeta:viaje fecha:2026-12-01 color:azul contenido:perro");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
         new AlertDialog.Builder(this).setTitle("Buscar").setView(input).setPositiveButton("Buscar",(d,w)->{filter=input.getText().toString().trim().toLowerCase(Locale.ROOT);albumMode=false;updateHeader();adapter.notifyDataSetChanged();}).setNeutralButton("Limpiar",(d,w)->{filter="";adapter.notifyDataSetChanged();}).setNegativeButton("Cancelar",null).show();
     }
     private void chooseFolderToHide(){
@@ -286,6 +291,38 @@ public class MainActivity extends Activity {
     }
     private void about(){new AlertDialog.Builder(this).setTitle("Galería Propia").setMessage("Galería fotográfica local · Organizador en desarrollo\nInterfaz negro puro y carga optimizada de miniaturas.").setPositiveButton("Cerrar",null).show();}
     private void selectAll(){selected.clear();for(Photo p:photos)if(filter.isEmpty()||matches(p))selected.add(p.uri);adapter.notifyDataSetChanged();updateStatus();}
+    private void showIndexStatus(){
+        int count=smartOrganizer.indexedCount();
+        new AlertDialog.Builder(this).setTitle("Organizador inteligente")
+            .setMessage("Fotografías analizadas: "+count+" de "+photos.size()+"\\n\\nEl análisis se realiza en este teléfono. Puedes buscar por contenido, color y presencia de rostros en las fotografías ya analizadas.")
+            .setPositiveButton("Analizar ahora",(d,w)->startSmartIndex()).setNegativeButton("Cerrar",null).show();
+    }
+    private void startSmartIndex(){
+        if(photos.isEmpty()){Toast.makeText(this,"No hay fotografías cargadas.",Toast.LENGTH_SHORT).show();return;}
+        indexingTotal=photos.size();indexingDone=0;
+        indexingDialog=new ProgressDialog(this);indexingDialog.setTitle("Organizador inteligente");
+        indexingDialog.setMessage("Preparando análisis local…");indexingDialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        indexingDialog.setMax(indexingTotal);indexingDialog.setProgress(0);indexingDialog.setCancelable(false);indexingDialog.show();
+        analyzeNext(0);
+    }
+    private void analyzeNext(int index){
+        if(isFinishing()||index>=photos.size()){
+            if(indexingDialog!=null){indexingDialog.dismiss();indexingDialog=null;}
+            adapter.notifyDataSetChanged();
+            Toast.makeText(this,"Análisis terminado. Fotografías indexadas: "+smartOrganizer.indexedCount(),Toast.LENGTH_LONG).show();
+            return;
+        }
+        Photo p=photos.get(index);
+        if(smartOrganizer.isIndexed(p.uri.toString())){
+            indexingDone++;if(indexingDialog!=null){indexingDialog.setProgress(indexingDone);indexingDialog.setMessage("Revisando "+indexingDone+" de "+indexingTotal);}
+            analyzeNext(index+1);return;
+        }
+        if(indexingDialog!=null)indexingDialog.setMessage("Analizando "+(index+1)+" de "+indexingTotal+"…");
+        smartOrganizer.analyze(p.uri,(ok,message)->{
+            indexingDone++;if(indexingDialog!=null)indexingDialog.setProgress(indexingDone);
+            analyzeNext(index+1);
+        });
+    }
     private boolean matches(Photo p){
         if(filter==null||filter.trim().isEmpty())return true;
         String q=filter.toLowerCase(Locale.ROOT).trim();
@@ -374,6 +411,6 @@ public class MainActivity extends Activity {
         });
     }
     private static class NavState{final boolean albumMode;final String filter;NavState(boolean a,String f){albumMode=a;filter=f;}}
-    private static class Photo{final Uri uri;final String name,folder;final long date,size;Photo(Uri u,String n,long d,long s,String f){uri=u;name=n;date=d;size=s;folder=f;}}
+    private static class Photo{final Uri uri;final String name,folder,location;final long date,size;final int width,height;Photo(Uri u,String n,long d,long s,String f,int w,int h,String loc){uri=u;name=n;date=d;size=s;folder=f;width=w;height=h;location=loc;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
 }
