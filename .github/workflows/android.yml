@@ -31,6 +31,9 @@ jobs:
           curl -fL --retry 3 "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/mobile_facenet/releases/v0.70.0/mobile_facenet-tflite-float.zip" -o /tmp/mobilefacenet.zip
           unzip -l /tmp/mobilefacenet.zip
           unzip -p /tmp/mobilefacenet.zip mobile_facenet-tflite-float/metadata.json
+          mkdir -p app/src/main/assets
+          unzip -p /tmp/mobilefacenet.zip mobile_facenet-tflite-float/face_recognizer.tflite > app/src/main/assets/face_recognizer.tflite
+          test -s app/src/main/assets/face_recognizer.tflite
       # Reuse the signing key cached by the stable main branch.
       - name: Restore persistent debug signing key
         uses: actions/cache@v4
