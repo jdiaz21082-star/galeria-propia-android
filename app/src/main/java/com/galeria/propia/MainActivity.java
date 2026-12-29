@@ -7,150 +7,207 @@ import android.content.ContentUris;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
+import android.util.LruCache;
 import android.view.Gravity;
+import android.view.Menu;
+import android.view.MenuItem;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.graphics.Color;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private final ArrayList<Uri> photos = new ArrayList<>();
-    private final HashSet<Uri> selected = new HashSet<>();
+    private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa, ACCENT=0xff80cbc4;
+    private final ArrayList<Photo> photos=new ArrayList<>();
+    private final ArrayList<Album> albums=new ArrayList<>();
+    private final HashSet<Uri> selected=new HashSet<>();
+    private final ExecutorService loader=Executors.newFixedThreadPool(3);
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(24*1024*1024){
+        @Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}
+    };
     private GridView grid;
     private PhotoAdapter adapter;
-    private TextView status;
-    private int columns = 3;
-    private static final int REQUEST = 41;
+    private TextView title,status,photosTab,albumsTab;
+    private boolean albumMode=false,searchMode=false;
+    private String filter="",sort="date";
+    private boolean ascending=false;
+    private int columns=3;
+    private ScaleGestureDetector scaleDetector;
+    private static final int REQUEST=41;
 
-    @Override public void onCreate(Bundle state) {
+    @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        getWindow().setStatusBarColor(BLACK); getWindow().setNavigationBarColor(BLACK);
         buildUi();
-        if (hasPermission()) loadPhotos();
-        else requestPermissions(new String[]{permission()}, REQUEST);
+        scaleDetector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            @Override public boolean onScale(ScaleGestureDetector d){
+                int next=columns+(d.getScaleFactor()<1?1:-1);
+                columns=Math.max(2,Math.min(7,next)); grid.setNumColumns(columns); adapter.notifyDataSetChanged(); return true;
+            }
+        });
+        if(hasPermission())loadPhotos(); else requestPermissions(new String[]{permission()},REQUEST);
     }
+    @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();}
+    private String permission(){return Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_IMAGES:Manifest.permission.READ_EXTERNAL_STORAGE;}
+    private boolean hasPermission(){return Build.VERSION.SDK_INT>=33?checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED:checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;}
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST&&hasPermission())loadPhotos();else Toast.makeText(this,"Autoriza el acceso a tus fotografías para continuar.",Toast.LENGTH_LONG).show();}
 
-    private String permission() {
-        if (Build.VERSION.SDK_INT >= 33) return Manifest.permission.READ_MEDIA_IMAGES;
-        return Manifest.permission.READ_EXTERNAL_STORAGE;
+    private TextView text(String value,int size,int color){
+        TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);return t;
     }
-    private boolean hasPermission() {
-        return Build.VERSION.SDK_INT >= 33
-            ? checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
-            : checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
-    }
-    @Override public void onRequestPermissionsResult(int requestCode, String[] p, int[] results) {
-        super.onRequestPermissionsResult(requestCode,p,results);
-        if (requestCode == REQUEST && hasPermission()) loadPhotos();
-        else Toast.makeText(this,"Se necesita permiso para mostrar fotografías",Toast.LENGTH_LONG).show();
-    }
-
-    private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xfff5f5f5);
-        TextView title = new TextView(this);
-        title.setText("Galería Propia");
-        title.setTextSize(22);
-        title.setTextColor(0xff202124);
-        title.setPadding(16,16,16,8);
-        root.addView(title);
-        LinearLayout actions = new LinearLayout(this);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        String[] labels = {"Actualizar","Seleccionar todo","Compartir","Cancelar"};
-        for (int i=0;i<labels.length;i++) {
-            final int action=i;
-            TextView b = new TextView(this);
-            b.setText(labels[i]); b.setTextSize(12); b.setTextColor(0xff1557a0);
-            b.setPadding(9,12,9,12);
-            b.setOnClickListener(v -> {
-                if(action==0) loadPhotos();
-                if(action==1) { selected.clear(); selected.addAll(photos); updateStatus(); adapter.notifyDataSetChanged(); }
-                if(action==2) shareSelected();
-                if(action==3) { selected.clear(); updateStatus(); adapter.notifyDataSetChanged(); }
-            });
-            actions.addView(b);
-        }
-        root.addView(actions);
-        status = new TextView(this);
-        status.setTextColor(0xff444444); status.setPadding(16,4,16,8);
-        root.addView(status);
-        grid = new GridView(this);
-        grid.setNumColumns(columns);
-        grid.setVerticalSpacing(3); grid.setHorizontalSpacing(3);
-        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        adapter = new PhotoAdapter(); grid.setAdapter(adapter);
+    private void buildUi(){
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BLACK);
+        LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(16,8,12,8);
+        TextView menu=text("☰",27,WHITE);bar.addView(menu,new LinearLayout.LayoutParams(48,52));
+        menu.setOnClickListener(v->showMainMenu(menu));
+        title=text("Galería",23,WHITE);bar.addView(title,new LinearLayout.LayoutParams(0,52,1));
+        TextView search=text("⌕",30,WHITE);bar.addView(search,new LinearLayout.LayoutParams(44,52));search.setOnClickListener(v->showSearch());
+        TextView more=text("⋮",28,WHITE);bar.addView(more,new LinearLayout.LayoutParams(36,52));more.setOnClickListener(v->showOptions(more));
+        root.addView(bar);
+        LinearLayout tabs=new LinearLayout(this);tabs.setPadding(12,0,12,0);
+        photosTab=text("FOTOGRAFÍAS",12,ACCENT);photosTab.setGravity(Gravity.CENTER);photosTab.setPadding(12,12,12,12);
+        albumsTab=text("ÁLBUMES",12,MUTED);albumsTab.setGravity(Gravity.CENTER);albumsTab.setPadding(12,12,12,12);
+        tabs.addView(photosTab,new LinearLayout.LayoutParams(0,44,1));tabs.addView(albumsTab,new LinearLayout.LayoutParams(0,44,1));
+        photosTab.setOnClickListener(v->setMode(false));albumsTab.setOnClickListener(v->setMode(true));root.addView(tabs);
+        View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
+        status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
+        grid=new GridView(this);grid.setBackgroundColor(BLACK);grid.setNumColumns(columns);grid.setVerticalSpacing(2);grid.setHorizontalSpacing(2);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
+        adapter=new PhotoAdapter();grid.setAdapter(adapter);
+        grid.setOnTouchListener((v,e)->{scaleDetector.onTouchEvent(e);return false;});
         root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
-        setContentView(root);
+        setContentView(root);updateHeader();
+    }
+    private void setMode(boolean albumsMode){albumMode=albumsMode;selected.clear();filter="";updateHeader();adapter.notifyDataSetChanged();}
+    private void updateHeader(){
+        title.setText(albumMode?"Álbumes":"Galería");
+        photosTab.setTextColor(albumMode?MUTED:ACCENT);albumsTab.setTextColor(albumMode?ACCENT:MUTED);
         updateStatus();
     }
+    private void updateStatus(){if(status!=null)status.setText(albumMode?albums.size()+" álbumes":photos.size()+" fotografías"+(selected.isEmpty()?"":" · "+selected.size()+" seleccionadas"));}
 
-    private void loadPhotos() {
-        photos.clear();
-        Uri collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-        String[] projection = {MediaStore.Images.Media._ID};
-        try (Cursor c = getContentResolver().query(collection,projection,null,null,MediaStore.Images.Media.DATE_ADDED+" DESC")) {
-            if(c!=null) while(c.moveToNext()) photos.add(ContentUris.withAppendedId(collection,c.getLong(0)));
-        } catch(Exception e) { Toast.makeText(this,"No se pudieron cargar las fotografías",Toast.LENGTH_LONG).show(); }
-        selected.retainAll(photos);
-        updateStatus(); adapter.notifyDataSetChanged();
+    private void loadPhotos(){
+        status.setText("Cargando fotografías…");
+        loader.execute(()->{
+            ArrayList<Photo> found=new ArrayList<>();ArrayList<Album> foundAlbums=new ArrayList<>();
+            Uri collection=MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+            String[] projection={MediaStore.Images.Media._ID,MediaStore.Images.Media.DISPLAY_NAME,MediaStore.Images.Media.DATE_ADDED,MediaStore.Images.Media.SIZE,MediaStore.Images.Media.BUCKET_DISPLAY_NAME,MediaStore.Images.Media.BUCKET_ID};
+            try(Cursor c=getContentResolver().query(collection,projection,null,null,MediaStore.Images.Media.DATE_ADDED+" DESC")){
+                if(c!=null){int id=c.getColumnIndexOrThrow(MediaStore.Images.Media._ID),name=c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME),date=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED),size=c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE),bucket=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME),bid=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID);
+                    java.util.LinkedHashMap<String,Album> map=new java.util.LinkedHashMap<>();
+                    while(c.moveToNext()){
+                        Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));String folder=c.getString(bucket);if(folder==null||folder.isEmpty())folder="Otras fotografías";
+                        Photo ph=new Photo(uri,c.getString(name),c.getLong(date),c.getLong(size),folder);found.add(ph);
+                        String key=c.getString(bid);if(key==null)key=folder;
+                        Album a=map.get(key);if(a==null){a=new Album(key,folder,uri);map.put(key,a);}a.count++;
+                    }foundAlbums.addAll(map.values());
+                }
+            }catch(Exception e){main.post(()->Toast.makeText(this,"No se pudieron leer las fotografías.",Toast.LENGTH_LONG).show());}
+            ArrayList<Photo> result=found;ArrayList<Album> albumResult=foundAlbums;
+            main.post(()->{photos.clear();photos.addAll(result);albums.clear();albums.addAll(albumResult);selected.retainAll(photoUris());applySort();updateStatus();adapter.notifyDataSetChanged();});
+        });
     }
-
-    private void updateStatus() {
-        if(status!=null) status.setText(photos.size()+" fotografías · "+selected.size()+" seleccionada(s)");
+    private HashSet<Uri> photoUris(){HashSet<Uri>s=new HashSet<>();for(Photo p:photos)s.add(p.uri);return s;}
+    private void applySort(){
+        Comparator<Photo> comp;
+        if("name".equals(sort))comp=Comparator.comparing(p->p.name==null?"":p.name.toLowerCase(Locale.ROOT));
+        else if("size".equals(sort))comp=Comparator.comparingLong(p->p.size);
+        else comp=Comparator.comparingLong(p->p.date);
+        if(!ascending)comp=comp.reversed();Collections.sort(photos,comp);
     }
-    private void shareSelected() {
-        if(selected.isEmpty()) { Toast.makeText(this,"Mantén pulsada una foto para seleccionarla",Toast.LENGTH_SHORT).show(); return; }
-        ArrayList<Uri> items = new ArrayList<>(selected);
-        Intent send = new Intent(Intent.ACTION_SEND_MULTIPLE);
-        send.setType("image/*");
-        send.putParcelableArrayListExtra(Intent.EXTRA_STREAM,items);
-        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try { startActivity(Intent.createChooser(send,"Compartir fotografías")); }
-        catch(Exception e) { Toast.makeText(this,"No se pudo compartir",Toast.LENGTH_SHORT).show(); }
+    private void showMainMenu(View anchor){
+        PopupMenu pm=new PopupMenu(this,anchor);
+        String[] items={"Fotografías","Álbumes","Buscar","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
+        for(int i=0;i<items.length;i++)pm.getMenu().add(0,i,i,items[i]);
+        pm.setOnMenuItemClickListener(item->{switch(item.getItemId()){
+            case 0:setMode(false);return true;case 1:setMode(true);return true;case 2:showSearch();return true;case 3:showSort(anchor);return true;case 4:chooseColumns();return true;case 5:loadPhotos();return true;case 6:about();return true;}return false;});
+        pm.show();
     }
-
-    private class PhotoAdapter extends BaseAdapter {
-        @Override public int getCount(){ return photos.size(); }
-        @Override public Object getItem(int p){ return photos.get(p); }
-        @Override public long getItemId(int p){ return p; }
-        @Override public View getView(int p,View convert,ViewGroup parent) {
-            FrameLayout cell = convert instanceof FrameLayout ? (FrameLayout)convert : new FrameLayout(MainActivity.this);
-            ImageView image;
-            if(cell.getChildCount()==0) {
-                image=new ImageView(MainActivity.this);
-                image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
-                TextView mark=new TextView(MainActivity.this);
-                mark.setText("✓"); mark.setTextColor(-1); mark.setTextSize(20);
-                mark.setGravity(Gravity.CENTER); mark.setBackgroundColor(0x990066cc);
-                FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(42,42,Gravity.TOP|Gravity.RIGHT);
-                cell.addView(mark,mp);
+    private void showOptions(View anchor){
+        PopupMenu pm=new PopupMenu(this,anchor);
+        pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
+        pm.getMenu().add("Compartir seleccionadas").setOnMenuItemClickListener(i->{shareSelected();return true;});
+        pm.getMenu().add("Cancelar selección").setOnMenuItemClickListener(i->{selected.clear();adapter.notifyDataSetChanged();updateStatus();return true;});
+        pm.getMenu().add("Ordenar").setOnMenuItemClickListener(i->{showSort(anchor);return true;});
+        pm.getMenu().add("Actualizar").setOnMenuItemClickListener(i->{loadPhotos();return true;});
+        pm.show();
+    }
+    private void showSort(View anchor){
+        String[] options={"Fecha (más recientes primero)","Fecha (más antiguas primero)","Nombre (A–Z)","Tamaño"};
+        new AlertDialog.Builder(this).setTitle("Ordenar fotografías").setItems(options,(d,w)->{if(w<2){sort="date";ascending=w==1;}else if(w==2){sort="name";ascending=true;}else{sort="size";ascending=false;}applySort();adapter.notifyDataSetChanged();}).show();
+    }
+    private void chooseColumns(){
+        String[] opts={"2 columnas","3 columnas","4 columnas","5 columnas","6 columnas","7 columnas"};
+        new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;grid.setNumColumns(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
+    }
+    private void showSearch(){
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Nombre de fotografía o álbum");input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        new AlertDialog.Builder(this).setTitle("Buscar").setView(input).setPositiveButton("Buscar",(d,w)->{filter=input.getText().toString().trim().toLowerCase(Locale.ROOT);albumMode=false;updateHeader();adapter.notifyDataSetChanged();}).setNeutralButton("Limpiar",(d,w)->{filter="";adapter.notifyDataSetChanged();}).setNegativeButton("Cancelar",null).show();
+    }
+    private void about(){new AlertDialog.Builder(this).setTitle("Galería Propia").setMessage("Galería fotográfica local · Versión 0.4.0\nInterfaz negro puro y carga optimizada de miniaturas.").setPositiveButton("Cerrar",null).show();}
+    private void selectAll(){selected.clear();for(Photo p:photos)if(filter.isEmpty()||matches(p))selected.add(p.uri);adapter.notifyDataSetChanged();updateStatus();}
+    private boolean matches(Photo p){return (p.name!=null&&p.name.toLowerCase(Locale.ROOT).contains(filter))||p.folder.toLowerCase(Locale.ROOT).contains(filter);}
+    private void shareSelected(){
+        if(selected.isEmpty()){Toast.makeText(this,"Mantén pulsada una fotografía para seleccionarla.",Toast.LENGTH_SHORT).show();return;}
+        Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("image/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(selected));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir fotografías"));
+    }
+    private class PhotoAdapter extends BaseAdapter{
+        @Override public int getCount(){if(albumMode)return albums.size();int n=0;for(Photo p:photos)if(filter.isEmpty()||matches(p))n++;return n;}
+        @Override public Object getItem(int pos){if(albumMode)return albums.get(pos);for(Photo p:photos)if(filter.isEmpty()||matches(p)){if(pos--==0)return p;}return null;}
+        @Override public long getItemId(int p){return p;}
+        @Override public View getView(int pos,View convert,ViewGroup parent){
+            FrameLayout cell=convert instanceof FrameLayout?(FrameLayout)convert:new FrameLayout(MainActivity.this);
+            ImageView image;TextView label;
+            if(cell.getChildCount()==0){image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
+                label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));}
+            image=(ImageView)cell.getChildAt(0);label=(TextView)cell.getChildAt(1);
+            if(albumMode){
+                Album a=albums.get(pos);label.setText(a.name+" · "+a.count);
+                loadThumb(a.cover,image);
+                cell.setOnClickListener(v->{filter=a.name.toLowerCase(Locale.ROOT);albumMode=false;updateHeader();adapter.notifyDataSetChanged();});
+                cell.setOnLongClickListener(null);
+            }else{
+                Photo p=(Photo)getItem(pos);if(p==null)return cell;Uri uri=p.uri;
+                label.setText(p.name==null?"Fotografía":p.name);
+                loadThumb(uri,image);
+                cell.setBackgroundColor(selected.contains(uri)?0xff164a46:BLACK);
+                cell.setOnLongClickListener(v->{if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();return true;});
+                cell.setOnClickListener(v->{if(!selected.isEmpty()){if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();}else{Intent i=new Intent(MainActivity.this,ViewerActivity.class);i.setData(uri);startActivity(i);}});
             }
-            image=(ImageView)cell.getChildAt(0);
-            Uri uri=photos.get(p);
-            image.setImageURI(uri);
-            View mark=cell.getChildAt(1);
-            mark.setVisibility(selected.contains(uri)?View.VISIBLE:View.GONE);
-            cell.setBackgroundColor(selected.contains(uri)?0xffbbdefb:0xffdddddd);
-            cell.setOnLongClickListener(v->{ if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();return true;});
-            cell.setOnClickListener(v->{
-                if(!selected.isEmpty()) { if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged(); }
-                else { Intent i=new Intent(MainActivity.this,ViewerActivity.class);i.setData(uri);startActivity(i); }
-            });
-            int size=getResources().getDisplayMetrics().widthPixels/columns;
-            cell.setLayoutParams(new GridView.LayoutParams(size,size));
-            return cell;
+            int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);cell.setLayoutParams(new GridView.LayoutParams(width,width));return cell;
         }
     }
+    private void loadThumb(Uri uri,ImageView target){
+        String key=uri.toString();target.setTag(key);Bitmap cached=cache.get(key);
+        if(cached!=null){target.setImageBitmap(cached);return;}target.setImageDrawable(null);
+        loader.execute(()->{Bitmap b=null;try{if(Build.VERSION.SDK_INT>=29)b=getContentResolver().loadThumbnail(uri,new android.util.Size(256,256),null);else{android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=4;try(java.io.InputStream in=getContentResolver().openInputStream(uri)){b=android.graphics.BitmapFactory.decodeStream(in,null,o);}}}catch(Exception ignored){}
+            if(b!=null){cache.put(key,b);Bitmap result=b;main.post(()->{if(key.equals(target.getTag()))target.setImageBitmap(result);});}
+        });
+    }
+    private static class Photo{final Uri uri;final String name,folder;final long date,size;Photo(Uri u,String n,long d,long s,String f){uri=u;name=n;date=d;size=s;folder=f;}}
+    private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
 }
