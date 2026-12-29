@@ -22,6 +22,7 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -100,7 +101,26 @@ public class MainActivity extends Activity {
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
         grid.setOnTouchListener((v,e)->{scaleDetector.onTouchEvent(e);return false;});
         root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
-        setContentView(root);updateHeader();
+        setContentView(root);
+        // Android 15 enforces edge-to-edge for targetSdk 35. Keep app controls
+        // below the status bar and above the navigation bar, without hiding either.
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top, bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars()
+                );
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(0, top, 0, bottom);
+            return insets;
+        });
+        root.requestApplyInsets();
+        updateHeader();
     }
     private void setMode(boolean albumsMode){albumMode=albumsMode;selected.clear();filter="";updateHeader();adapter.notifyDataSetChanged();}
     private void updateHeader(){
