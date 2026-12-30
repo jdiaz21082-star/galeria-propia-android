@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -49,11 +50,26 @@ jobs:
             keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon clean assembleDebug --no-build-cache
       - name: Verify APK package and signing certificate
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -E "^package:"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify update compatibility with stable 0.6.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jdiaz21082-star/galeria-propia-android/actions/artifacts/18191359268/zip" -o /tmp/stable-0.6.0.zip
+          unzip -p /tmp/stable-0.6.0.zip app-debug.apk > /tmp/stable-0.6.0.apk
+          APK_SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          stable_cert=$("$APK_SIGNER" verify --print-certs /tmp/stable-0.6.0.apk | awk -F': ' '/certificate SHA-1 digest:/{print $2;exit}' | tr -d ':')
+          beta_cert=$("$APK_SIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | awk -F': ' '/certificate SHA-1 digest:/{print $2;exit}' | tr -d ':')
+          echo "Stable certificate: $stable_cert"
+          echo "Beta certificate:   $beta_cert"
+          test -n "$stable_cert" && test "$stable_cert" = "$beta_cert"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging /tmp/stable-0.6.0.apk | grep -E "^package:"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -E "^package:"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
