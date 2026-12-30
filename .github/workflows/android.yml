@@ -40,9 +40,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: galeria-propia-debug-signing-key-v1
-          restore-keys: |
-            galeria-propia-debug-signing-key-
+          key: galeria-propia-beta-signing-key-v1
       - name: Ensure persistent debug signing key exists
         run: |
           mkdir -p "$HOME/.android"
@@ -61,22 +59,15 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -E "^package:"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
-      - name: Compare signatures of published builds
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify persistent beta signing key
         run: |
           set -euo pipefail
           APK_SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          for artifact_id in 18189439964 18190492137 18191123823; do
-            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jdiaz21082-star/galeria-propia-android/actions/artifacts/$artifact_id/zip" -o "/tmp/$artifact_id.zip"
-            unzip -p "/tmp/$artifact_id.zip" app-debug.apk > "/tmp/$artifact_id.apk"
-            cert=$("$APK_SIGNER" verify --print-certs "/tmp/$artifact_id.apk" | awk -F': ' '/certificate SHA-1 digest:/{print $2;exit}' | tr -d ':')
-            echo "Artifact $artifact_id certificate: $cert"
-          done
-          beta_cert=$("$APK_SIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | awk -F': ' '/certificate SHA-1 digest:/{print $2;exit}' | tr -d ':')
           key_cert=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk -F': ' '/SHA1:/{print $2;exit}' | tr -d ':')
-          echo "Cached key certificate: $key_cert"
-          echo "Beta certificate:        $beta_cert"
+          apk_cert=$("$APK_SIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | awk -F': ' '/certificate SHA-1 digest:/{print $2;exit}' | tr -d ':')
+          echo "Persistent beta key: $key_cert"
+          echo "APK signature:       $apk_cert"
+          test -n "$key_cert" && test "$key_cert" = "$apk_cert"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
