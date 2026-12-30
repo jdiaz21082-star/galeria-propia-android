@@ -66,7 +66,7 @@ public class DcimAuditActivity extends Activity {
             if(parts.length!=2||!parts[1].replaceAll("/+$","").endsWith("DCIM"))throw new IllegalArgumentException("Debes seleccionar la carpeta DCIM, no otra carpeta.");
             String base="primary".equalsIgnoreCase(parts[0])?"/storage/emulated/0":"/storage/"+parts[0];
             File f=new File(base+"/"+parts[1].replaceAll("/+$","")).getCanonicalFile();
-            if(!"DCIM".equals(f.getName())||!f.isDirectory())throw new IllegalArgumentException("No se pudo confirmar la carpeta DCIM seleccionada.");
+            if(!"DCIM".equals(f.getName()))throw new IllegalArgumentException("No se pudo confirmar la carpeta DCIM seleccionada.");
             getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);dcimPath=f.getPath();
             report.setText("Carpeta seleccionada:\n"+dcimPath+"\n\nPulsa «Analizar DCIM» para iniciar la revisión.");connectOrRequest();
         }catch(Exception e){dcimPath=null;scan.setEnabled(false);new AlertDialog.Builder(this).setTitle("Selecciona DCIM").setMessage(e.getMessage()+"\n\nAbre el almacenamiento y selecciona la carpeta DCIM.").setPositiveButton("Volver a elegir",(d,w)->pickDcim()).setNegativeButton("Cerrar",null).show();}
