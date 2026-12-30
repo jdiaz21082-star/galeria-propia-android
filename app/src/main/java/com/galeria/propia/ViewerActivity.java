@@ -1,6 +1,8 @@
 package com.galeria.propia;
 
 import android.app.Activity;
+import androidx.core.content.FileProvider;
+import java.io.File;
 import android.content.ContentUris;
 import android.database.Cursor;
 import android.app.ActivityManager;
@@ -319,6 +321,7 @@ public class ViewerActivity extends Activity {
         if(sequence.isEmpty())return;
         try{
             Uri uri=Uri.parse(sequence.get(index));
+            if("file".equals(uri.getScheme()))uri=FileProvider.getUriForFile(this,getPackageName()+".files",new File(uri.getPath()));
             Intent send=new Intent(Intent.ACTION_SEND);send.setType("image/*");
             send.putExtra(Intent.EXTRA_STREAM,uri);send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(send,"Compartir fotografía"));
