@@ -395,10 +395,10 @@ public class MainActivity extends Activity {
     }
     private void showMainMenu(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
-        String[] items={"Fotografías","Videos","Álbumes","Buscar","Organizador inteligente: analizar fotos","Personas","Estado del organizador","Diagnóstico de biblioteca","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
+        String[] items={"Fotografías","Videos","Álbumes","Buscar","Organizador inteligente: analizar fotos","Personas","Estado del organizador","Diagnóstico de biblioteca","Recuperación avanzada (Shizuku)","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
         for(int i=0;i<items.length;i++)pm.getMenu().add(0,i,i,items[i]);
         pm.setOnMenuItemClickListener(item->{switch(item.getItemId()){
-            case 0:setMode(false);return true;case 1:setVideoMode();return true;case 2:setMode(true);return true;case 3:showSearch();return true;case 4:startSmartIndex();return true;case 5:showPeople();return true;case 6:showIndexStatus();return true;case 7:showLibraryDiagnostics();return true;case 8:showSort(anchor);return true;case 9:chooseColumns();return true;case 10:loadPhotos();return true;case 11:about();return true;}return false;});
+            case 0:setMode(false);return true;case 1:setVideoMode();return true;case 2:setMode(true);return true;case 3:showSearch();return true;case 4:startSmartIndex();return true;case 5:showPeople();return true;case 6:showIndexStatus();return true;case 7:showLibraryDiagnostics();return true;case 8:startActivityForResult(new Intent(this,NomediaRecoveryActivity.class),43);return true;case 9:showSort(anchor);return true;case 10:chooseColumns();return true;case 11:loadPhotos();return true;case 12:about();return true;}return false;});
         pm.show();
     }
     private void showOptions(View anchor){
@@ -443,6 +443,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==43){if(resultCode==RESULT_OK)loadPhotos();return;}
         if(requestCode!=HIDE_FOLDER_REQUEST||resultCode!=RESULT_OK||data==null||data.getData()==null)return;
         Uri tree=data.getData();
         try{
