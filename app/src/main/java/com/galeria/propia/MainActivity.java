@@ -76,7 +76,10 @@ public class MainActivity extends Activity {
     };
     private GridView grid;
     private PhotoAdapter adapter;
-    private TextView title,status,photosTab,albumsTab;
+    private TextView title,status,photosTab,videosTab,albumsTab;
+    private boolean videoMode=false;
+    private int lastImageCount=0,lastVideoCount=0;
+    private String volumeSummary="Sin consultar",imageQueryErrors="",videoQueryErrors="";
     private boolean albumMode=false,searchMode=false,albumSelectionMode=false,limitedNoticeShown=false,lastFullAccess=false;
     private String filter="",sort="date";
     private boolean ascending=false;
@@ -95,7 +98,7 @@ public class MainActivity extends Activity {
         smartOrganizer=new SmartOrganizer(this);
         getWindow().setStatusBarColor(BLACK); getWindow().setNavigationBarColor(BLACK);
         buildUi();
-        lastFullAccess=hasFullImageAccess();
+        lastFullAccess=hasFullMediaAccess();
         scaleDetector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             @Override public boolean onScale(ScaleGestureDetector d){
                 int next=columns+(d.getScaleFactor()<1?1:-1);
@@ -106,26 +109,32 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
-        boolean full=hasFullImageAccess();
+        boolean full=hasFullMediaAccess();
         if(full!=lastFullAccess){
             lastFullAccess=full;
             if(hasPermission())loadPhotos();
         }
     }
     @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();catalogLoader.shutdownNow();if(smartOrganizer!=null){smartOrganizer.closeModels();smartOrganizer.close();}}
-    private String permission(){return Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_IMAGES:Manifest.permission.READ_EXTERNAL_STORAGE;}
-    private boolean hasFullImageAccess(){
-        return Build.VERSION.SDK_INT>=33
-            ? checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
-            : checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;
+    private boolean hasFullMediaAccess(){
+        if(Build.VERSION.SDK_INT>=33)
+            return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED;
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;
     }
     private boolean hasPermission(){
         if(Build.VERSION.SDK_INT>=34)
-            return hasFullImageAccess() || checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)==PackageManager.PERMISSION_GRANTED;
-        return hasFullImageAccess();
+            return hasFullMediaAccess()
+                || checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)==PackageManager.PERMISSION_GRANTED;
+        if(Build.VERSION.SDK_INT>=33)
+            return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED;
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;
     }
     private void showLimitedAccessNotice(){
-        if(Build.VERSION.SDK_INT<34 || hasFullImageAccess() || limitedNoticeShown)return;
+        if(Build.VERSION.SDK_INT<34 || hasFullMediaAccess() || limitedNoticeShown)return;
         limitedNoticeShown=true;
         new AlertDialog.Builder(this).setTitle("Acceso limitado a fotografías")
             .setMessage("Android está permitiendo que Galería Propia vea solamente algunas fotografías. Para mostrar todos tus álbumes e imágenes, cambia el permiso a «Permitir todas las fotos y vídeos» en los ajustes de la aplicación.")
@@ -137,7 +146,7 @@ public class MainActivity extends Activity {
     }
     private void requestGalleryPermissions(){
         if(Build.VERSION.SDK_INT>=34)
-            requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED},REQUEST);
+            requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED},REQUEST);
         else requestPermissions(new String[]{permission()},REQUEST);
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
@@ -170,11 +179,16 @@ public class MainActivity extends Activity {
         LinearLayout tabs=new LinearLayout(this);tabs.setPadding(12,0,12,0);
         photosTab=text("FOTOGRAFÍAS",16,WHITE);photosTab.setGravity(Gravity.CENTER);photosTab.setPadding(12,12,12,12);
         albumsTab=text("ÁLBUMES",16,WHITE);albumsTab.setGravity(Gravity.CENTER);albumsTab.setPadding(12,12,12,12);
-        tabs.addView(photosTab,new LinearLayout.LayoutParams(0,56,1));tabs.addView(albumsTab,new LinearLayout.LayoutParams(0,56,1));
-        photosTab.setOnClickListener(v->setMode(false));albumsTab.setOnClickListener(v->setMode(true));root.addView(tabs);
+        videosTab=text("VÍDEOS",15,WHITE);videosTab.setGravity(Gravity.CENTER);videosTab.setPadding(4,12,4,12);
+        tabs.addView(photosTab,new LinearLayout.LayoutParams(0,56,1));
+        tabs.addView(videosTab,new LinearLayout.LayoutParams(0,56,1));
+        tabs.addView(albumsTab,new LinearLayout.LayoutParams(0,56,1));
+        photosTab.setOnClickListener(v->setMode(false));
+        videosTab.setOnClickListener(v->setVideoMode());
+        albumsTab.setOnClickListener(v->setMode(true));root.addView(tabs);
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);
-        status.setOnClickListener(v->{if(!hasFullImageAccess()){limitedNoticeShown=false;showLimitedAccessNotice();}});
+        status.setOnClickListener(v->{if(!hasFullMediaAccess()){limitedNoticeShown=false;showLimitedAccessNotice();}});
         root.addView(status);
         grid=new GridView(this);grid.setBackgroundColor(BLACK);grid.setNumColumns(columns);grid.setVerticalSpacing(2);grid.setHorizontalSpacing(2);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
@@ -202,11 +216,16 @@ public class MainActivity extends Activity {
         updateHeader();
     }
     private void setMode(boolean albumsMode){navigateTo(albumsMode,"");}
+    private void setVideoMode(){
+        if(!videoMode || albumMode || !filter.isEmpty())history.push(new NavState(albumMode,videoMode,filter));
+        albumMode=false;videoMode=true;filter="";personFilterId=-1;personFilterName="";activePersonUris.clear();
+        selected.clear();selectedAlbums.clear();albumSelectionMode=false;updateHeader();adapter.notifyDataSetChanged();
+    }
     private void navigateTo(boolean albumsMode,String newFilter){
-        if(this.albumMode!=albumsMode || !this.filter.equals(newFilter)){
-            history.push(new NavState(this.albumMode,this.filter));
+        if(this.albumMode!=albumsMode || this.videoMode || !this.filter.equals(newFilter)){
+            history.push(new NavState(this.albumMode,this.videoMode,this.filter));
         }
-        this.albumMode=albumsMode;this.filter=newFilter;personFilterId=-1;personFilterName="";activePersonUris.clear();selected.clear();selectedAlbums.clear();albumSelectionMode=false;
+        this.albumMode=albumsMode;this.videoMode=false;this.filter=newFilter;personFilterId=-1;personFilterName="";activePersonUris.clear();selected.clear();selectedAlbums.clear();albumSelectionMode=false;
         updateHeader();adapter.notifyDataSetChanged();
     }
     @Override public void onBackPressed(){
@@ -218,11 +237,11 @@ public class MainActivity extends Activity {
         }
         if(personFilterId>=0){
             personFilterId=-1;personFilterName="";activePersonUris.clear();
-            if(!history.isEmpty()){NavState previous=history.pop();albumMode=previous.albumMode;filter=previous.filter;}
+            if(!history.isEmpty()){NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;}
             updateHeader();adapter.notifyDataSetChanged();return;
         }
         if(!history.isEmpty()){
-            NavState previous=history.pop();albumMode=previous.albumMode;filter=previous.filter;
+            NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;
             updateHeader();adapter.notifyDataSetChanged();return;
         }
         if(albumMode){albumMode=false;filter="";updateHeader();adapter.notifyDataSetChanged();return;}
@@ -231,45 +250,129 @@ public class MainActivity extends Activity {
     }
     private void updateHeader(){
         rebuildVisiblePhotos();
-        title.setText(personFilterId>=0?personFilterName:(albumMode?"Álbumes":"Galería"));
-        photosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);
-        photosTab.setBackgroundColor(albumMode?BLACK:0xff245b56);
+        title.setText(personFilterId>=0?personFilterName:(albumMode?"Álbumes":(videoMode?"Vídeos":"Galería")));
+        photosTab.setTextColor(WHITE);videosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);
+        photosTab.setBackgroundColor(!albumMode&&!videoMode?0xff245b56:BLACK);
+        videosTab.setBackgroundColor(videoMode?0xff245b56:BLACK);
         albumsTab.setBackgroundColor(albumMode?0xff245b56:BLACK);
         updateStatus();
     }
     private void updateStatus(){
         if(status==null)return;
-        if(albumMode)status.setText(albums.size()+" álbumes"+(albumSelectionMode?" · Selección activada":"")+(selectedAlbums.isEmpty()?"":" · "+selectedAlbums.size()+" seleccionados"));
-        else status.setText(visiblePhotos.size()+" de "+photos.size()+" fotografías"+(selected.isEmpty()?"":" · "+selected.size()+" seleccionadas"));
+        if(albumMode)status.setText(albums.size()+" carpetas · "+lastImageCount+" fotos · "+lastVideoCount+" videos"+(albumSelectionMode?" · Selección activada":"")+(selectedAlbums.isEmpty()?"":" · "+selectedAlbums.size()+" seleccionados"));
+        else status.setText(visiblePhotos.size()+" elementos"+(videoMode?" · videos":" · fotografías")+(selected.isEmpty()?"":" · "+selected.size()+" seleccionados"));
     }
 
     private void loadPhotos(){
-        status.setText("Cargando fotografías…");
+        status.setText("Leyendo fotografías y videos de todas las unidades…");
         catalogLoader.execute(()->{
-            ArrayList<Photo> found=new ArrayList<>();ArrayList<Album> foundAlbums=new ArrayList<>();
-            Uri collection=Build.VERSION.SDK_INT>=29?MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL):MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-            String[] projection={MediaStore.Images.Media._ID,MediaStore.Images.Media.DISPLAY_NAME,MediaStore.Images.Media.DATE_ADDED,MediaStore.Images.Media.DATE_TAKEN,MediaStore.Images.Media.SIZE,MediaStore.Images.Media.BUCKET_DISPLAY_NAME,MediaStore.Images.Media.BUCKET_ID,MediaStore.Images.Media.WIDTH,MediaStore.Images.Media.HEIGHT,MediaStore.Images.Media.LATITUDE,MediaStore.Images.Media.LONGITUDE};
-            try(Cursor c=getContentResolver().query(collection,projection,null,null,MediaStore.Images.Media.DATE_ADDED+" DESC")){
-                if(c!=null){int id=c.getColumnIndexOrThrow(MediaStore.Images.Media._ID),name=c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME),date=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED),taken=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN),size=c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE),bucket=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME),bid=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID),width=c.getColumnIndex(MediaStore.Images.Media.WIDTH),height=c.getColumnIndex(MediaStore.Images.Media.HEIGHT),lat=c.getColumnIndex(MediaStore.Images.Media.LATITUDE),lon=c.getColumnIndex(MediaStore.Images.Media.LONGITUDE);
-                    java.util.LinkedHashMap<String,Album> map=new java.util.LinkedHashMap<>();
-                    while(c.moveToNext()){
-                        Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));String folder=c.getString(bucket);if(folder==null||folder.isEmpty())folder="Otras fotografías";
-                        String location=(lat>=0&&lon>=0&&!c.isNull(lat)&&!c.isNull(lon))?c.getString(lat)+","+c.getString(lon):"";
-                        String rawBucketId=c.isNull(bid)?null:c.getString(bid);
-                        String key=(rawBucketId==null||rawBucketId.trim().isEmpty())?"folder:"+folder:rawBucketId;
-                        Photo ph=new Photo(uri,c.getString(name),(c.getLong(taken)>0?c.getLong(taken)/1000:c.getLong(date)),c.getLong(size),folder,key,width>=0&&!c.isNull(width)?c.getInt(width):0,height>=0&&!c.isNull(height)?c.getInt(height):0,location);found.add(ph);
-                        Album a=map.get(key);if(a==null){a=new Album(key,folder,uri);map.put(key,a);}a.count++;
-                    }foundAlbums.addAll(map.values());
-                }
-            }catch(Exception e){main.post(()->Toast.makeText(this,"No se pudieron leer las fotografías.",Toast.LENGTH_LONG).show());}
-            ArrayList<Photo> result=found;ArrayList<Album> albumResult=foundAlbums;
-            main.post(()->{photos.clear();photos.addAll(result);albums.clear();albums.addAll(albumResult);selected.retainAll(photoUris());applySort();rebuildVisiblePhotos();updateStatus();adapter.notifyDataSetChanged();});
+            ArrayList<Photo> found=new ArrayList<>();
+            java.util.LinkedHashMap<String,Album> albumMap=new java.util.LinkedHashMap<>();
+            StringBuilder imageErrors=new StringBuilder(),videoErrors=new StringBuilder();
+            java.util.LinkedHashSet<String> volumes=new java.util.LinkedHashSet<>();
+            if(Build.VERSION.SDK_INT>=29){
+                try{volumes.addAll(MediaStore.getExternalVolumeNames(this));}
+                catch(Exception e){imageErrors.append("No se pudieron enumerar unidades: ").append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());}
+            }else volumes.add("external");
+            if(volumes.isEmpty()&&Build.VERSION.SDK_INT>=29)volumes.add(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+            int imageCount=0,videoCount=0;
+            for(String volume:volumes){
+                try{
+                    Uri imageUri=Build.VERSION.SDK_INT>=29?MediaStore.Images.Media.getContentUri(volume):MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                    imageCount+=readMediaCollection(imageUri,volume,false,found,albumMap);
+                }catch(Exception e){if(imageErrors.length()>0)imageErrors.append("\n");imageErrors.append(volume).append(": ").append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());}
+                try{
+                    Uri videoUri=Build.VERSION.SDK_INT>=29?MediaStore.Video.Media.getContentUri(volume):MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                    videoCount+=readMediaCollection(videoUri,volume,true,found,albumMap);
+                }catch(Exception e){if(videoErrors.length()>0)videoErrors.append("\n");videoErrors.append(volume).append(": ").append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());}
+            }
+            ArrayList<Album> foundAlbums=new ArrayList<>(albumMap.values());
+            final int images=imageCount,videos=videoCount;
+            final String volumesText=volumes.toString();
+            final String imgErr=imageErrors.toString(),vidErr=videoErrors.toString();
+            main.post(()->{
+                photos.clear();photos.addAll(found);albums.clear();albums.addAll(foundAlbums);
+                lastImageCount=images;lastVideoCount=videos;volumeSummary=volumesText;
+                imageQueryErrors=imgErr;videoQueryErrors=vidErr;
+                selected.retainAll(photoUris());applySort();rebuildVisiblePhotos();updateStatus();adapter.notifyDataSetChanged();
+                if(!imgErr.isEmpty()||!vidErr.isEmpty())Toast.makeText(this,"La biblioteca se cargó con advertencias. Consulta Diagnóstico de biblioteca.",Toast.LENGTH_LONG).show();
+            });
         });
+    }
+
+    private int readMediaCollection(Uri collection,String volume,boolean isVideo,
+            ArrayList<Photo> found,java.util.LinkedHashMap<String,Album> albumMap) throws Exception {
+        ArrayList<String> columns=new ArrayList<>();
+        columns.add(MediaStore.MediaColumns._ID);
+        columns.add(MediaStore.MediaColumns.DISPLAY_NAME);
+        columns.add(MediaStore.MediaColumns.DATE_ADDED);
+        columns.add(MediaStore.MediaColumns.DATE_TAKEN);
+        columns.add(MediaStore.MediaColumns.SIZE);
+        columns.add(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME);
+        columns.add(MediaStore.Images.ImageColumns.BUCKET_ID);
+        columns.add(MediaStore.MediaColumns.WIDTH);
+        columns.add(MediaStore.MediaColumns.HEIGHT);
+        columns.add(MediaStore.Images.ImageColumns.LATITUDE);
+        columns.add(MediaStore.Images.ImageColumns.LONGITUDE);
+        if(Build.VERSION.SDK_INT>=29)columns.add(MediaStore.MediaColumns.RELATIVE_PATH);
+        int count=0;
+        try(Cursor c=getContentResolver().query(collection,columns.toArray(new String[0]),null,null,MediaStore.MediaColumns.DATE_ADDED+" DESC")){
+            if(c==null)throw new IllegalStateException("MediaStore devolvió un cursor nulo");
+            int id=c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID);
+            int name=c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME);
+            int date=c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED);
+            int taken=c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN);
+            int size=c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE);
+            int bucket=c.getColumnIndex(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME);
+            int bid=c.getColumnIndex(MediaStore.Images.ImageColumns.BUCKET_ID);
+            int width=c.getColumnIndex(MediaStore.MediaColumns.WIDTH);
+            int height=c.getColumnIndex(MediaStore.MediaColumns.HEIGHT);
+            int lat=c.getColumnIndex(MediaStore.Images.ImageColumns.LATITUDE);
+            int lon=c.getColumnIndex(MediaStore.Images.ImageColumns.LONGITUDE);
+            int relative=c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH);
+            while(c.moveToNext()){
+                Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));
+                String folder=bucket>=0?c.getString(bucket):null;
+                if(folder==null||folder.trim().isEmpty())folder="Otras fotografías";
+                String relativePath=relative>=0&&!c.isNull(relative)?c.getString(relative):"";
+                String rawBucket=bid>=0&&!c.isNull(bid)?c.getString(bid):null;
+                String key=(rawBucket!=null&&!rawBucket.trim().isEmpty())
+                    ?"volume:"+volume+":bucket:"+rawBucket
+                    :(!relativePath.isEmpty()?"volume:"+volume+":path:"+relativePath:"volume:"+volume+":folder:"+folder);
+                String location=(lat>=0&&lon>=0&&!c.isNull(lat)&&!c.isNull(lon))?c.getString(lat)+","+c.getString(lon):"";
+                long takenDate=taken>=0&&!c.isNull(taken)?c.getLong(taken):0;
+                long addedDate=date>=0&&!c.isNull(date)?c.getLong(date):0;
+                long fileSize=size>=0&&!c.isNull(size)?c.getLong(size):0;
+                String displayName=c.isNull(name)?"":c.getString(name);
+                Photo item=new Photo(uri,displayName,(takenDate>0?takenDate/1000:addedDate),fileSize,folder,key,
+                    width>=0&&!c.isNull(width)?c.getInt(width):0,height>=0&&!c.isNull(height)?c.getInt(height):0,location,isVideo);
+                found.add(item);count++;
+                Album album=albumMap.get(key);
+                if(album==null){album=new Album(key,folder,uri);albumMap.put(key,album);}
+                album.count++;
+            }
+        }
+        return count;
+    }
+
+    private void showLibraryDiagnostics(){
+        String message="Fotografías encontradas: "+lastImageCount
+            +"\nVideos encontrados: "+lastVideoCount
+            +"\nCarpetas: "+albums.size()
+            +"\nUnidades consultadas: "+volumeSummary
+            +"\n\nPermiso de fotos: "+(Build.VERSION.SDK_INT<33?"Incluido en almacenamiento":(checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED?"Completo":"No concedido"))
+            +"\nPermiso de videos: "+(Build.VERSION.SDK_INT<33?"Incluido en almacenamiento":(checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED?"Completo":"No concedido"))
+            +"\nAcceso completo: "+(hasFullMediaAccess()?"Sí":"No / parcial")
+            +"\n\nErrores al leer fotos: "+(imageQueryErrors.isEmpty()?"Ninguno":imageQueryErrors)
+            +"\n\nErrores al leer videos: "+(videoQueryErrors.isEmpty()?"Ninguno":videoQueryErrors)
+            +"\n\nNota: Android excluye de MediaStore los archivos dentro de carpetas .nomedia y los que aún no han sido indexados.";
+        new AlertDialog.Builder(this).setTitle("Diagnóstico de biblioteca").setMessage(message)
+            .setPositiveButton("Actualizar biblioteca",(d,w)->loadPhotos()).setNegativeButton("Cerrar",null).show();
     }
     private HashSet<Uri> photoUris(){HashSet<Uri>s=new HashSet<>();for(Photo p:photos)s.add(p.uri);return s;}
     private void rebuildVisiblePhotos(){
         visiblePhotos.clear();
-        if(!albumMode)for(Photo p:photos)if(personFilterId>=0?activePersonUris.contains(p.uri.toString()):(filter.isEmpty()||matches(p)))visiblePhotos.add(p);
+        if(!albumMode)for(Photo p:photos){boolean typeMatches=filter.startsWith("bucket:")?true:(personFilterId>=0?!p.isVideo:(videoMode?p.isVideo:!p.isVideo));if(typeMatches&&(personFilterId>=0?activePersonUris.contains(p.uri.toString()):(filter.isEmpty()||matches(p))))visiblePhotos.add(p);}
     }
     private void applySort(){
         Comparator<Photo> comp;
@@ -280,10 +383,10 @@ public class MainActivity extends Activity {
     }
     private void showMainMenu(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
-        String[] items={"Fotografías","Álbumes","Buscar","Organizador inteligente: analizar fotos","Personas","Estado del organizador","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
+        String[] items={"Fotografías","Videos","Álbumes","Buscar","Organizador inteligente: analizar fotos","Personas","Estado del organizador","Diagnóstico de biblioteca","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
         for(int i=0;i<items.length;i++)pm.getMenu().add(0,i,i,items[i]);
         pm.setOnMenuItemClickListener(item->{switch(item.getItemId()){
-            case 0:setMode(false);return true;case 1:setMode(true);return true;case 2:showSearch();return true;case 3:startSmartIndex();return true;case 4:showPeople();return true;case 5:showIndexStatus();return true;case 6:showSort(anchor);return true;case 7:chooseColumns();return true;case 8:loadPhotos();return true;case 9:about();return true;}return false;});
+            case 0:setMode(false);return true;case 1:setVideoMode();return true;case 2:setMode(true);return true;case 3:showSearch();return true;case 4:startSmartIndex();return true;case 5:showPeople();return true;case 6:showIndexStatus();return true;case 7:showLibraryDiagnostics();return true;case 8:showSort(anchor);return true;case 9:chooseColumns();return true;case 10:loadPhotos();return true;case 11:about();return true;}return false;});
         pm.show();
     }
     private void showOptions(View anchor){
@@ -420,8 +523,8 @@ public class MainActivity extends Activity {
             .setPositiveButton("Analizar ahora",(d,w)->startSmartIndex()).setNegativeButton("Cerrar",null).show();
     }
     private void startSmartIndex(){
-        if(photos.isEmpty()){Toast.makeText(this,"No hay fotografías cargadas.",Toast.LENGTH_SHORT).show();return;}
-        indexingTotal=photos.size();indexingDone=0;
+        if(lastImageCount==0){Toast.makeText(this,"No hay fotografías cargadas.",Toast.LENGTH_SHORT).show();return;}
+        indexingTotal=lastImageCount;indexingDone=0;
         indexingDialog=new ProgressDialog(this);indexingDialog.setTitle("Organizador inteligente");
         indexingDialog.setMessage("Preparando análisis local…");indexingDialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
         indexingDialog.setMax(indexingTotal);indexingDialog.setProgress(0);indexingDialog.setCancelable(false);indexingDialog.show();
@@ -435,6 +538,7 @@ public class MainActivity extends Activity {
             return;
         }
         Photo p=photos.get(index);
+        if(p.isVideo){main.post(()->analyzeNext(index+1));return;}
         if(smartOrganizer.isIndexed(p.uri.toString())){
             indexingDone++;if(indexingDialog!=null){indexingDialog.setProgress(indexingDone);indexingDialog.setMessage("Revisando "+indexingDone+" de "+indexingTotal);}
             main.post(()->analyzeNext(index+1));return;
@@ -501,12 +605,12 @@ public class MainActivity extends Activity {
         Uri chosen=selected.iterator().next();Photo p=null;
         for(Photo item:photos)if(item.uri.equals(chosen)){p=item;break;}
         if(p==null)return;
-        String details="Nombre: "+p.name+"\\nÁlbum: "+p.folder+"\\nFecha: "+DateFormat.getDateTimeInstance().format(new Date(p.date*1000))+"\\nTamaño: "+android.text.format.Formatter.formatShortFileSize(this,p.size);
+        String details="Nombre: "+p.name+"\\nÁlbum: "+p.folder+"\\nTipo: "+(p.isVideo?"Video":"Fotografía")+"\\nFecha: "+DateFormat.getDateTimeInstance().format(new Date(p.date*1000))+"\\nTamaño: "+android.text.format.Formatter.formatShortFileSize(this,p.size);
         new AlertDialog.Builder(this).setTitle("Detalles de fotografía").setMessage(details).setPositiveButton("Cerrar",null).show();
     }
     private void shareSelected(){
         if(selected.isEmpty()){Toast.makeText(this,"Mantén pulsada una fotografía para seleccionarla.",Toast.LENGTH_SHORT).show();return;}
-        Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("image/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(selected));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir fotografías"));
+        Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("*/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(selected));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir fotografías"));
     }
     private class PhotoAdapter extends BaseAdapter{
         @Override public int getCount(){return albumMode?albums.size():visiblePhotos.size();}
@@ -537,11 +641,15 @@ public class MainActivity extends Activity {
                 });
             }else{
                 Photo p=(Photo)getItem(pos);if(p==null)return cell;Uri uri=p.uri;
-                label.setVisibility(View.GONE);
+                label.setVisibility(p.isVideo?View.VISIBLE:View.GONE);
+                if(p.isVideo){label.setText("▶  VÍDEO");label.setBackgroundColor(0x99000000);}
                 loadThumb(uri,image);
                 cell.setBackgroundColor(selected.contains(uri)?0xff164a46:BLACK);
                 cell.setOnLongClickListener(v->{if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();return true;});
-                cell.setOnClickListener(v->{if(!selected.isEmpty()){if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();}else{Intent i=new Intent(MainActivity.this,ViewerActivity.class);i.setData(uri);startActivity(i);}});
+                cell.setOnClickListener(v->{if(!selected.isEmpty()){if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();}else if(p.isVideo){
+                    Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(uri,"video/*");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try{startActivity(Intent.createChooser(i,"Reproducir video"));}catch(Exception e){Toast.makeText(MainActivity.this,"No se encontró un reproductor compatible.",Toast.LENGTH_SHORT).show();}
+                }else{Intent i=new Intent(MainActivity.this,ViewerActivity.class);i.setData(uri);startActivity(i);}});
             }
             int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);cell.setLayoutParams(new GridView.LayoutParams(width,width));return cell;
         }
@@ -557,11 +665,11 @@ public class MainActivity extends Activity {
                     if(Build.VERSION.SDK_INT>=29)b=getContentResolver().loadThumbnail(uri,new android.util.Size(160,160),null);
                     else{android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=4;try(java.io.InputStream in=getContentResolver().openInputStream(uri)){b=android.graphics.BitmapFactory.decodeStream(in,null,o);}}
                 }catch(Exception ignored){}finally{pendingThumbs.remove(key);}
-                if(b!=null){cache.put(key,b);Bitmap result=b;main.post(()->{if(key.equals(target.getTag()))target.setImageBitmap(result);});}
+                if(b!=null){cache.put(key,b);Bitmap result=b;main.post(()->{if(key.equals(target.getTag()))target.setImageBitmap(result);if(adapter!=null)adapter.notifyDataSetChanged();});}
             });
         }catch(RejectedExecutionException full){pendingThumbs.remove(key);}
     }
-    private static class NavState{final boolean albumMode;final String filter;NavState(boolean a,String f){albumMode=a;filter=f;}}
-    private static class Photo{final Uri uri;final String name,folder,bucketId,location;final long date,size;final int width,height;Photo(Uri u,String n,long d,long s,String f,String b,int w,int h,String loc){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;width=w;height=h;location=loc;}}
+    private static class NavState{final boolean albumMode,videoMode;final String filter;NavState(boolean a,boolean v,String f){albumMode=a;videoMode=v;filter=f;} NavState(boolean a,String f){this(a,false,f);}}
+    private static class Photo{final Uri uri;final String name,folder,bucketId,location;final long date,size;final int width,height;final boolean isVideo;Photo(Uri u,String n,long d,long s,String f,String b,int w,int h,String loc,boolean video){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;width=w;height=h;location=loc;isVideo=video;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
 }
