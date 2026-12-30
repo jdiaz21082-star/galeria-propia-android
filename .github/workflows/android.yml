@@ -1,7 +1,7 @@
 name: Build Android APK
 on:
   push:
-    branches: [main, organizador-inteligente]
+    branches: [main, organizador-inteligente, organizador-inteligente-apk]
   workflow_dispatch:
 permissions:
   contents: read
