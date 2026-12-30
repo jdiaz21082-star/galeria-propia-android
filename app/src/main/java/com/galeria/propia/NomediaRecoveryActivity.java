@@ -197,8 +197,7 @@ public class NomediaRecoveryActivity extends Activity {
                     renderResults();
                     scanning = false;
                     setBusy(false);
-                    setStatus("Análisis terminado: " + result.size() + " archivo(s) .nomedia encontrados." +
-                            (exit == 0 ? "" : " Algunas ubicaciones pudieron estar restringidas."));
+                    setStatus("Análisis terminado: " + result.size() + " archivo(s) .nomedia encontrados.");
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
