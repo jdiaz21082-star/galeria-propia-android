@@ -240,8 +240,13 @@ public class ViewerActivity extends Activity {
         if(next<0||next>=sequence.size()){
             Toast.makeText(this,next<0?"Primera fotografía":"Última fotografía",Toast.LENGTH_SHORT).show();return;
         }
-        index=next;fitScale=1f;matrix.reset();image.setImageMatrix(matrix);image.setImageDrawable(null);
-        message.setVisibility(View.VISIBLE);message.setText("Cargando fotografía original…");
+        index=next;
+        final boolean hasPreviousImage=image.getDrawable()!=null;
+        // Keep the previous frame visible while decoding the next photo.
+        // This avoids a blank flash and prevents the new bitmap from being
+        // drawn once at the identity matrix before the fit matrix is applied.
+        if(!hasPreviousImage){message.setVisibility(View.VISIBLE);message.setText("Cargando fotografía original…");}
+        else message.setVisibility(View.GONE);
         final int token=++loadToken;final Uri uri;
         try{uri=Uri.parse(sequence.get(index));}
         catch(Exception e){message.setText("No se reconoce la dirección de esta fotografía.");return;}
@@ -255,9 +260,18 @@ public class ViewerActivity extends Activity {
                 main.post(()->{
                     if(isFinishing()||token!=loadToken){if(result!=null&&!result.isRecycled())result.recycle();return;}
                     if(result!=null){
-                        image.setImageBitmap(result);message.setVisibility(View.GONE);
-                        image.post(()->fitImage());
-                    }else{message.setVisibility(View.VISIBLE);message.setText("No se pudo abrir la fotografía original.\n"+(failure==null?"":failure));}
+                        image.setImageBitmap(result);
+                        if(image.getWidth()>0&&image.getHeight()>0){
+                            fitImage();
+                        }else{
+                            image.setVisibility(View.INVISIBLE);
+                            image.post(()->{if(token==loadToken&&!isFinishing()){fitImage();image.setVisibility(View.VISIBLE);}});
+                        }
+                        message.setVisibility(View.GONE);
+                    }else{
+                        if(image.getDrawable()==null)message.setVisibility(View.VISIBLE);
+                        message.setText("No se pudo abrir la fotografía original.\n"+(failure==null?"":failure));
+                    }
                 });
             });
         }catch(Exception e){message.setText("No se pudo iniciar la carga de la fotografía.");}
