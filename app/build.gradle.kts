@@ -8,8 +8,8 @@ android {
         applicationId = "com.galeria.propia.beta"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.15.0-beta"
+        versionCode = 13
+        versionName = "0.15.1-beta"
     }
     signingConfigs {
         create("stableDebug") {
