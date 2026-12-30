@@ -370,7 +370,7 @@ public class MainActivity extends Activity {
                 found.add(item);count++;
                 Album album=albumMap.get(key);
                 if(album==null){album=new Album(key,folder,isVideo?null:uri);albumMap.put(key,album);}
-                if(!isVideo && album.covers.size()<4)album.covers.add(uri);
+                if(!isVideo){if(album.cover==null)album.cover=uri;if(album.covers.size()<4&&!album.covers.contains(uri))album.covers.add(uri);}
                 album.count++;
             }
         }
@@ -808,5 +808,5 @@ public class MainActivity extends Activity {
     }
     private static class NavState{final boolean albumMode,videoMode;final String filter,bucketId;NavState(boolean a,boolean v,String f,String b){albumMode=a;videoMode=v;filter=f;bucketId=b==null?"":b;} NavState(boolean a,boolean v,String f){this(a,v,f,"");} NavState(boolean a,String f){this(a,false,f,"");}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,location;final long date,size;final int width,height;final boolean isVideo;Photo(Uri u,String n,long d,long s,String f,String b,int w,int h,String loc,boolean video){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;width=w;height=h;location=loc;isVideo=video;}}
-    private static class Album{final String id,name;final Uri cover;final ArrayList<Uri> covers=new ArrayList<>(4);int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;if(u!=null)covers.add(u);}}
+    private static class Album{final String id,name;Uri cover;final ArrayList<Uri> covers=new ArrayList<>(4);int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;if(u!=null)covers.add(u);}}
 }
