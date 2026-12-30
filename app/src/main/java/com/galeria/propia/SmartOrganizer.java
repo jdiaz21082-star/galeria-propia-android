@@ -25,6 +25,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -253,6 +254,16 @@ public final class SmartOrganizer extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery(
                 "SELECT 1 FROM face_embeddings WHERE uri=? AND person_id=? LIMIT 1",
                 new String[]{uri, String.valueOf(personId)})) { return c.moveToFirst(); }
+    }
+
+    public HashSet<String> getPersonPhotoUris(long personId) {
+        HashSet<String> uris = new HashSet<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT DISTINCT uri FROM face_embeddings WHERE person_id=?",
+                new String[]{String.valueOf(personId)})) {
+            while (c.moveToNext()) uris.add(c.getString(0));
+        }
+        return uris;
     }
 
     public int indexedCount() {
