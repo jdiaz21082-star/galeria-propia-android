@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
     private PhotoAdapter adapter;
     private TextView title,status,photosTab,videosTab,albumsTab;
     private boolean videoMode=false;
-    private int lastImageCount=0,lastVideoCount=0;
+    private int lastImageCount=0,lastVideoCount=0,lastPermissionMask=0;
     private String volumeSummary="Sin consultar",imageQueryErrors="",videoQueryErrors="";
     private boolean albumMode=false,searchMode=false,albumSelectionMode=false,limitedNoticeShown=false,lastFullAccess=false;
     private String filter="",sort="date";
@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
         smartOrganizer=new SmartOrganizer(this);
         getWindow().setStatusBarColor(BLACK); getWindow().setNavigationBarColor(BLACK);
         buildUi();
-        lastFullAccess=hasFullMediaAccess();
+        lastFullAccess=hasFullMediaAccess();lastPermissionMask=mediaPermissionMask();
         scaleDetector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             @Override public boolean onScale(ScaleGestureDetector d){
                 int next=columns+(d.getScaleFactor()<1?1:-1);
@@ -109,13 +109,23 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
-        boolean full=hasFullMediaAccess();
-        if(full!=lastFullAccess){
-            lastFullAccess=full;
+        boolean full=hasFullMediaAccess();int mask=mediaPermissionMask();
+        if(full!=lastFullAccess||mask!=lastPermissionMask){
+            lastFullAccess=full;lastPermissionMask=mask;
             if(hasPermission())loadPhotos();
         }
     }
     @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();catalogLoader.shutdownNow();if(smartOrganizer!=null){smartOrganizer.closeModels();smartOrganizer.close();}}
+    private int mediaPermissionMask(){
+        if(Build.VERSION.SDK_INT>=33){
+            int mask=0;
+            if(checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED)mask|=1;
+            if(checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED)mask|=2;
+            if(Build.VERSION.SDK_INT>=34&&checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)==PackageManager.PERMISSION_GRANTED)mask|=4;
+            return mask;
+        }
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED?1:0;
+    }
     private boolean hasFullMediaAccess(){
         if(Build.VERSION.SDK_INT>=33)
             return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
@@ -134,10 +144,10 @@ public class MainActivity extends Activity {
         return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;
     }
     private void showLimitedAccessNotice(){
-        if(Build.VERSION.SDK_INT<34 || hasFullMediaAccess() || limitedNoticeShown)return;
+        if(Build.VERSION.SDK_INT<33 || hasFullMediaAccess() || limitedNoticeShown)return;
         limitedNoticeShown=true;
-        new AlertDialog.Builder(this).setTitle("Acceso limitado a fotografías")
-            .setMessage("Android está permitiendo que Galería Propia vea solamente algunas fotografías. Para mostrar todos tus álbumes e imágenes, cambia el permiso a «Permitir todas las fotos y vídeos» en los ajustes de la aplicación.")
+        new AlertDialog.Builder(this).setTitle("Acceso limitado a fotografías y videos")
+            .setMessage("Android está permitiendo que Galería Propia vea solo parte de tus archivos multimedia. Para ver toda la biblioteca, activa los permisos de fotografías y videos en los ajustes de la aplicación.")
             .setPositiveButton("Abrir ajustes",(d,w)->{
                 Intent intent=new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:"+getPackageName()));
@@ -147,7 +157,9 @@ public class MainActivity extends Activity {
     private void requestGalleryPermissions(){
         if(Build.VERSION.SDK_INT>=34)
             requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED},REQUEST);
-        else requestPermissions(new String[]{permission()},REQUEST);
+        else if(Build.VERSION.SDK_INT>=33)
+            requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO},REQUEST);
+        else requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},REQUEST);
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
         super.onRequestPermissionsResult(r,p,g);
@@ -245,6 +257,7 @@ public class MainActivity extends Activity {
             updateHeader();adapter.notifyDataSetChanged();return;
         }
         if(albumMode){albumMode=false;filter="";updateHeader();adapter.notifyDataSetChanged();return;}
+        if(videoMode){videoMode=false;updateHeader();adapter.notifyDataSetChanged();return;}
         if(!filter.isEmpty()){filter="";updateHeader();adapter.notifyDataSetChanged();return;}
         super.onBackPressed();
     }
@@ -474,7 +487,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){Toast.makeText(this,"No se pudo restaurar la carpeta. Revisa los permisos.",Toast.LENGTH_LONG).show();}
     }
     private void about(){new AlertDialog.Builder(this).setTitle("Galería Propia").setMessage("Galería fotográfica local · Organizador en desarrollo\nInterfaz negro puro y carga optimizada de miniaturas.").setPositiveButton("Cerrar",null).show();}
-    private void selectAll(){selected.clear();for(Photo p:photos)if(filter.isEmpty()||matches(p))selected.add(p.uri);adapter.notifyDataSetChanged();updateStatus();}
+    private void selectAll(){selected.clear();for(Photo p:visiblePhotos)selected.add(p.uri);adapter.notifyDataSetChanged();updateStatus();}
     private void showPeople(){
         List<SmartOrganizer.Person> people=smartOrganizer.getPeople();
         if(people.isEmpty()){
@@ -496,7 +509,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(person.displayName()+" · "+person.photoCount+" fotografías")
             .setItems(actions,(dialog,which)->{
                 if(which==0){
-                    history.push(new NavState(albumMode,filter));
+                    history.push(new NavState(albumMode,videoMode,filter));
                     personFilterId=person.id;
                     personFilterName=person.displayName();
                     activePersonUris=smartOrganizer.getPersonPhotoUris(person.id);
@@ -519,7 +532,7 @@ public class MainActivity extends Activity {
     private void showIndexStatus(){
         int count=smartOrganizer.indexedCount();
         new AlertDialog.Builder(this).setTitle("Organizador inteligente")
-            .setMessage("Fotografías analizadas: "+count+" de "+photos.size()+"\\n\\nEl análisis se realiza en este teléfono. Puedes buscar por contenido, color y presencia de rostros en las fotografías ya analizadas.")
+            .setMessage("Fotografías analizadas: "+count+" de "+lastImageCount+"\\n\\nEl análisis se realiza en este teléfono. Puedes buscar por contenido, color y presencia de rostros en las fotografías ya analizadas.")
             .setPositiveButton("Analizar ahora",(d,w)->startSmartIndex()).setNegativeButton("Cerrar",null).show();
     }
     private void startSmartIndex(){
@@ -606,11 +619,11 @@ public class MainActivity extends Activity {
         for(Photo item:photos)if(item.uri.equals(chosen)){p=item;break;}
         if(p==null)return;
         String details="Nombre: "+p.name+"\\nÁlbum: "+p.folder+"\\nTipo: "+(p.isVideo?"Video":"Fotografía")+"\\nFecha: "+DateFormat.getDateTimeInstance().format(new Date(p.date*1000))+"\\nTamaño: "+android.text.format.Formatter.formatShortFileSize(this,p.size);
-        new AlertDialog.Builder(this).setTitle("Detalles de fotografía").setMessage(details).setPositiveButton("Cerrar",null).show();
+        new AlertDialog.Builder(this).setTitle("Detalles del archivo").setMessage(details).setPositiveButton("Cerrar",null).show();
     }
     private void shareSelected(){
         if(selected.isEmpty()){Toast.makeText(this,"Mantén pulsada una fotografía para seleccionarla.",Toast.LENGTH_SHORT).show();return;}
-        Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("*/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(selected));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir fotografías"));
+        Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("*/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(selected));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir archivos"));
     }
     private class PhotoAdapter extends BaseAdapter{
         @Override public int getCount(){return albumMode?albums.size():visiblePhotos.size();}
