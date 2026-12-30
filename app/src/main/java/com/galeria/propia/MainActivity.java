@@ -276,11 +276,6 @@ public class MainActivity extends Activity {
         else status.setText(visiblePhotos.size()+" elementos"+(videoMode?" · videos":" · fotografías")+(selected.isEmpty()?"":" · "+selected.size()+" seleccionados"));
     }
 
-    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
-        super.onActivityResult(requestCode,resultCode,data);
-        if(requestCode==44&&resultCode==RESULT_OK)loadPhotos();
-    }
-
     private void loadPhotos(){
         status.setText("Leyendo fotografías y videos de todas las unidades…");
         catalogLoader.execute(()->{
@@ -448,6 +443,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==44){if(resultCode==RESULT_OK)loadPhotos();return;}
         if(requestCode==43){if(resultCode==RESULT_OK)loadPhotos();return;}
         if(requestCode!=HIDE_FOLDER_REQUEST||resultCode!=RESULT_OK||data==null||data.getData()==null)return;
         Uri tree=data.getData();
