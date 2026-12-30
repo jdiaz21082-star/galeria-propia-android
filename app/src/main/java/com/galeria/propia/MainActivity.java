@@ -475,8 +475,12 @@ public class MainActivity extends Activity {
     }
 
     private int[] scanSharedStorage(ArrayList<Photo> found,java.util.LinkedHashMap<String,Album> albumMap){
-        java.util.HashSet<String> known=new java.util.HashSet<>();
-        for(Photo p:found)known.add(p.bucketId+"|"+p.name);
+        // Index the MediaStore catalogue by stable folder identity + filename.
+        // When direct storage access finds the same item, replace its provider URI
+        // with a local file URI so the viewer reads the actual file, not a stale
+        // or partially granted MediaStore handle.
+        java.util.HashMap<String,Integer> known=new java.util.HashMap<>();
+        for(int i=0;i<found.size();i++){Photo p=found.get(i);known.put(p.bucketId+"|"+p.name,i);}
         java.util.LinkedHashMap<String,File> roots=new java.util.LinkedHashMap<>();
         try{File primary=Environment.getExternalStorageDirectory();if(primary!=null)roots.put("external_primary",primary);}catch(Exception ignored){}
         if(Build.VERSION.SDK_INT>=30){
@@ -494,7 +498,7 @@ public class MainActivity extends Activity {
         }
         return new int[]{images,videos};
     }
-    private void scanDirectory(File directory,File root,String volume,int depth,java.util.Set<String> known,
+    private void scanDirectory(File directory,File root,String volume,int depth,java.util.Map<String,Integer> known,
             ArrayList<Photo> found,java.util.LinkedHashMap<String,Album> albumMap){
         if(depth>40||directory==null||!directory.isDirectory()||!directory.canRead())return;
         String folderName=directory.getName();
@@ -514,11 +518,30 @@ public class MainActivity extends Activity {
                 String relativeParent=root.toPath().relativize(child.getParentFile().toPath()).toString().replace(File.separatorChar,'/');
                 if(!relativeParent.isEmpty())relativeParent+="/";
                 String key="volume:"+volume+":path:"+relativeParent;
-                if(!known.add(key+"|"+name))continue;
+                String identity=key+"|"+name;
                 Uri uri=Uri.fromFile(child);
+                Integer existing=known.get(identity);
+                if(existing!=null&&existing>=0&&existing<found.size()){
+                    Photo previous=found.get(existing);
+                    if(!"file".equalsIgnoreCase(previous.uri.getScheme())){
+                        Photo replacement=new Photo(uri,previous.name,previous.date,previous.size,previous.folder,
+                            previous.bucketId,previous.width,previous.height,previous.relativePath,previous.location,previous.isVideo);
+                        found.set(existing,replacement);
+                        Album currentAlbum=albumMap.get(previous.bucketId);
+                        if(currentAlbum!=null){
+                            int itemIndex=currentAlbum.items.indexOf(previous);
+                            if(itemIndex>=0)currentAlbum.items.set(itemIndex,replacement);
+                            if(previous.uri.equals(currentAlbum.cover))currentAlbum.cover=uri;
+                            for(int coverIndex=0;coverIndex<currentAlbum.covers.size();coverIndex++)
+                                if(previous.uri.equals(currentAlbum.covers.get(coverIndex)))currentAlbum.covers.set(coverIndex,uri);
+                        }
+                    }
+                    continue;
+                }
                 Photo item=new Photo(uri,name,child.lastModified()/1000L,child.length(),
                     child.getParentFile().getName().isEmpty()?"Almacenamiento":child.getParentFile().getName(),key,0,0,relativeParent,"",video);
-                found.add(item);Album album=albumMap.get(key);
+                known.put(identity,found.size());found.add(item);
+                Album album=albumMap.get(key);
                 if(album==null){album=new Album(key,item.folder,video?null:uri,relativeParent);albumMap.put(key,album);}
                 album.items.add(item);album.count++;
                 if(!video){if(album.cover==null)album.cover=uri;if(album.covers.size()<4&&!album.covers.contains(uri))album.covers.add(uri);}
