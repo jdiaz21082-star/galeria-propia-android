@@ -183,7 +183,7 @@ public class ViewerActivity extends Activity {
             return new FileInputStream(file);
         }
         try{
-            InputStream input=openMediaStream(uri);
+            InputStream input=getContentResolver().openInputStream(uri);
             if(input!=null)return input;
         }catch(Exception providerFailure){
             File file=resolveReadableFile(uri);
