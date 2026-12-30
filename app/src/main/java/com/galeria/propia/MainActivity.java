@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
         @Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}
     };
     private GridView grid;
+    private TextView emptyState;
     private PhotoAdapter adapter;
     private TextView title,status,photosTab,videosTab,albumsTab;
     private boolean videoMode=false;
@@ -200,10 +201,15 @@ public class MainActivity extends Activity {
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);
         status.setOnClickListener(v->{if(!hasFullMediaAccess()){limitedNoticeShown=false;showLimitedAccessNotice();}});
         root.addView(status);
+        FrameLayout content=new FrameLayout(this);
         grid=new GridView(this);grid.setBackgroundColor(BLACK);grid.setNumColumns(columns);grid.setVerticalSpacing(2);grid.setHorizontalSpacing(2);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
         grid.setOnTouchListener((v,e)->{scaleDetector.onTouchEvent(e);return false;});
-        root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
+        emptyState=text("No hay elementos para mostrar.",16,MUTED);emptyState.setGravity(Gravity.CENTER);emptyState.setPadding(28,20,28,20);
+        content.addView(grid,new FrameLayout.LayoutParams(-1,-1));
+        content.addView(emptyState,new FrameLayout.LayoutParams(-1,-1));
+        grid.setEmptyView(emptyState);
+        root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         // Android 15 enforces edge-to-edge for targetSdk 35. Keep app controls
         // below the status bar and above the navigation bar, without hiding either.
@@ -268,6 +274,7 @@ public class MainActivity extends Activity {
         if(status==null)return;
         if(albumMode)status.setText(albums.size()+" carpetas · "+lastImageCount+" fotos · "+lastVideoCount+" videos"+(albumSelectionMode?" · Selección activada":"")+(selectedAlbums.isEmpty()?"":" · "+selectedAlbums.size()+" seleccionados"));
         else status.setText(visiblePhotos.size()+" elementos"+(videoMode?" · videos":" · fotografías")+(selected.isEmpty()?"":" · "+selected.size()+" seleccionados"));
+        if(emptyState!=null)emptyState.setText(filter!=null&&!filter.isEmpty()?"No se encontraron resultados para: "+filter:(albumMode?"No hay carpetas para mostrar.":"No hay fotografías para mostrar."));
     }
 
     private void loadPhotos(){
@@ -431,8 +438,67 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;viewPreferences.edit().putInt("columns",columns).apply();grid.setNumColumns(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
     }
     private void showSearch(){
-        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("nombre:foto fecha:AAAA-MM-DD contenido:perro color:azul");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        new AlertDialog.Builder(this).setTitle("Buscar").setView(input).setPositiveButton("Buscar",(d,w)->{filter=input.getText().toString().trim().toLowerCase(Locale.ROOT);albumMode=false;rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();}).setNeutralButton("Limpiar",(d,w)->{filter="";rebuildVisiblePhotos();adapter.notifyDataSetChanged();}).setNegativeButton("Cancelar",null).show();
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Ej.: rojo, playa, nombre:foto, carpeta:DCIM, fecha:2026-12-30");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        new AlertDialog.Builder(this).setTitle("Buscar fotografías").setMessage("Puedes buscar por nombre o carpeta. Para buscar por color u objetos, la aplicación analizará localmente las fotos que aún no estén indexadas y mostrará el avance.")
+            .setView(input).setPositiveButton("Buscar",(d,w)->runSearch(input.getText().toString().trim().toLowerCase(Locale.ROOT)))
+            .setNeutralButton("Limpiar",(d,w)->{filter="";albumMode=false;videoMode=false;rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();})
+            .setNegativeButton("Cancelar",null).show();
+    }
+    private boolean needsVisualSearchIndex(String query){
+        if(query==null||query.isEmpty())return false;
+        for(String term:query.split("\\s+")){
+            int colon=term.indexOf(':');
+            if(colon<=0)return true;
+            String key=term.substring(0,colon);
+            if("contenido".equals(key)||"objeto".equals(key)||"ropa".equals(key)||"color".equals(key)||"rostros".equals(key))return true;
+        }
+        return false;
+    }
+    private void runSearch(String query){
+        if(query==null||query.trim().isEmpty()){Toast.makeText(this,"Escribe algo para buscar.",Toast.LENGTH_SHORT).show();return;}
+        searchCancelled=false;
+        if(!needsVisualSearchIndex(query)){
+            status.setText("Buscando…");
+            filter=query;albumMode=false;videoMode=false;personFilterId=-1;personFilterName="";activePersonUris.clear();
+            rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
+            Toast.makeText(this,visiblePhotos.size()+" resultados encontrados.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        indexingTotal=lastImageCount;indexingDone=0;
+        indexingDialog=new ProgressDialog(this);indexingDialog.setTitle("Buscando fotografías");
+        indexingDialog.setMessage("Preparando análisis local…");indexingDialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        indexingDialog.setMax(Math.max(1,indexingTotal));indexingDialog.setProgress(0);indexingDialog.setCancelable(true);
+        indexingDialog.setButton(ProgressDialog.BUTTON_NEGATIVE,"Cancelar",(dialog,which)->{searchCancelled=true;});
+        indexingDialog.setOnCancelListener(dialog->{searchCancelled=true;indexingDialog=null;status.setText("Búsqueda cancelada.");});
+        indexingDialog.show();
+        analyzeForSearch(0,query);
+    }
+    private boolean searchCancelled=false;
+    private void analyzeForSearch(int index,String query){
+        if(searchCancelled||isFinishing()){
+            if(indexingDialog!=null){indexingDialog.dismiss();indexingDialog=null;}
+            return;
+        }
+        if(index>=photos.size()){
+            if(indexingDialog!=null){indexingDialog.dismiss();indexingDialog=null;}
+            filter=query;albumMode=false;videoMode=false;personFilterId=-1;personFilterName="";activePersonUris.clear();
+            rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
+            Toast.makeText(this,visiblePhotos.size()+" resultados encontrados.",Toast.LENGTH_LONG).show();
+            return;
+        }
+        Photo p=photos.get(index);
+        if(p.isVideo){main.post(()->analyzeForSearch(index+1,query));return;}
+        indexingDone++;
+        if(indexingDialog!=null&&indexingDialog.isShowing()){
+            indexingDialog.setProgress(indexingDone);
+            indexingDialog.setMessage("Analizando y buscando: "+indexingDone+" de "+indexingTotal+" fotografías");
+        }
+        boolean indexed=false;
+        try{indexed=smartOrganizer.isIndexed(p.uri.toString());}catch(Exception ignored){}
+        if(indexed){main.post(()->analyzeForSearch(index+1,query));return;}
+        try{
+            smartOrganizer.analyze(p.uri,(ok,message)->main.post(()->analyzeForSearch(index+1,query)));
+        }catch(Exception e){main.post(()->analyzeForSearch(index+1,query));}
     }
     private void chooseFolderToHide(){
         new AlertDialog.Builder(this).setTitle("Ocultar carpeta")
@@ -598,7 +664,9 @@ public class MainActivity extends Activity {
                 }else if("alto".equals(key)){
                     try{if(p.height<Integer.parseInt(value))return false;}catch(Exception e){return false;}
                 }else if(!termMatches(p,term))return false;
-            }else if(!termMatches(p,term))return false;
+            }else if(!termMatches(p,term)
+                    &&!smartOrganizer.matches(p.uri.toString(),"color",term)
+                    &&!smartOrganizer.matches(p.uri.toString(),"contenido",term))return false;
         }
         return true;
     }
