@@ -486,7 +486,7 @@ public class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=30){
             try{StorageManager manager=(StorageManager)getSystemService(STORAGE_SERVICE);if(manager!=null)for(StorageVolume volume:manager.getStorageVolumes()){
                 File directory=volume.getDirectory();if(directory==null)continue;
-                String id=volume.isPrimary()?"external_primary":(volume.getUuid()==null?"external":volume.getUuid().toLowerCase(Locale.ROOT));
+                String id=volume.isPrimary()?"external_primary":(volume.getUuid()==null?"external":volume.getUuid());
                 roots.put(id,directory);
             }}catch(Exception ignored){}
         }
