@@ -7,8 +7,8 @@ android {
         applicationId = "com.galeria.propia.beta"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.8.0-beta"
+        versionCode = 4
+        versionName = "0.9.0-beta"
     }
     signingConfigs {
         create("stableDebug") {
@@ -31,4 +31,6 @@ dependencies {
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }
