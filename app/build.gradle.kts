@@ -1,6 +1,7 @@
 plugins { id("com.android.application") }
 
 android {
+    buildFeatures { aidl = true }
     namespace = "com.galeria.propia"
     compileSdk = 35
     defaultConfig {
