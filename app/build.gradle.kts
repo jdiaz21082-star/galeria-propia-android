@@ -4,11 +4,11 @@ android {
     namespace = "com.galeria.propia"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.galeria.propia"
+        applicationId = "com.galeria.propia.beta"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.7.0-dev"
+        versionCode = 1
+        versionName = "0.7.0-beta"
     }
     signingConfigs {
         create("stableDebug") {
