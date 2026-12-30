@@ -60,6 +60,7 @@ import java.util.Locale;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import androidx.core.content.FileProvider;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 
@@ -352,7 +353,7 @@ public class MainActivity extends Activity {
             updateStatus();adapter.notifyDataSetChanged();return;
         }
         if(p.isVideo){
-            Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(uri,"video/*");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(externalShareUri(uri),"video/*");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             try{startActivity(Intent.createChooser(i,"Reproducir video"));}catch(Exception e){Toast.makeText(this,"No se encontró un reproductor compatible.",Toast.LENGTH_SHORT).show();}
             return;
         }
@@ -910,9 +911,15 @@ public class MainActivity extends Activity {
         String details="Nombre: "+p.name+"\\nÁlbum: "+p.folder+"\\nTipo: "+(p.isVideo?"Video":"Fotografía")+"\\nFecha: "+DateFormat.getDateTimeInstance().format(new Date(p.date*1000))+"\\nTamaño: "+android.text.format.Formatter.formatShortFileSize(this,p.size);
         new AlertDialog.Builder(this).setTitle("Detalles del archivo").setMessage(details).setPositiveButton("Cerrar",null).show();
     }
+    private Uri externalShareUri(Uri uri){
+        if(uri==null||!"file".equals(uri.getScheme()))return uri;
+        return FileProvider.getUriForFile(this,getPackageName()+".files",new File(uri.getPath()));
+    }
     private void shareSelected(){
         if(selected.isEmpty()){Toast.makeText(this,"Mantén pulsada una fotografía para seleccionarla.",Toast.LENGTH_SHORT).show();return;}
-        Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("*/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(selected));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir archivos"));
+        ArrayList<Uri> streams=new ArrayList<>();for(Uri uri:selected)try{streams.add(externalShareUri(uri));}catch(Exception ignored){}
+        if(streams.isEmpty()){Toast.makeText(this,"No se pudieron preparar los archivos seleccionados.",Toast.LENGTH_SHORT).show();return;}
+        Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("*/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,streams);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir archivos"));
     }
     private class PhotoAdapter extends BaseAdapter{
         @Override public int getCount(){return albumMode?albums.size():visiblePhotos.size();}
