@@ -227,11 +227,11 @@ public class ViewerActivity extends Activity {
 
     private Bitmap decodeWithBitmapFactory(Uri uri) throws Exception {
         int orientation=ExifInterface.ORIENTATION_NORMAL;
-        try(InputStream exifStream=getContentResolver().openInputStream(uri)){
+        try(InputStream exifStream=openMediaStream(uri)){
             if(exifStream!=null)orientation=new ExifInterface(exifStream).getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL);
         }catch(Exception ignored){}
         BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
-        try(InputStream in=getContentResolver().openInputStream(uri)){
+        try(InputStream in=openMediaStream(uri)){
             if(in==null)throw new IllegalStateException("Archivo no disponible");
             BitmapFactory.decodeStream(in,null,bounds);
         }
@@ -243,7 +243,7 @@ public class ViewerActivity extends Activity {
         while(((long)bounds.outWidth/sample)*((long)bounds.outHeight/sample)>maxPixels||Math.max(bounds.outWidth,bounds.outHeight)/sample>10000)sample*=2;
         BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=sample;options.inPreferredConfig=Bitmap.Config.ARGB_8888;
         Bitmap bitmap;
-        try(InputStream in=getContentResolver().openInputStream(uri)){
+        try(InputStream in=openMediaStream(uri)){
             if(in==null)throw new IllegalStateException("Archivo no disponible");
             bitmap=BitmapFactory.decodeStream(in,null,options);
         }
