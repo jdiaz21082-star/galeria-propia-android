@@ -27,7 +27,7 @@ public class DcimAuditActivity extends Activity {
     private static final int PICK_DCIM=8101, REQUEST_SHIZUKU=8102;
     private TextView status, report;
     private Button choose, scan;
-    private String dcimPath;
+    private String dcimPath, selectedVolume;
     private INomediaService remote;
     private boolean bound=false, scanning=false;
     private Shizuku.UserServiceArgs serviceArgs;
@@ -47,7 +47,7 @@ public class DcimAuditActivity extends Activity {
         status=new TextView(this);status.setTextColor(0xff80cbc4);status.setTextSize(14);root.addView(status);
         choose=new Button(this);choose.setText("Seleccionar carpeta DCIM");choose.setOnClickListener(v->pickDcim());root.addView(choose);
         scan=new Button(this);scan.setText("Analizar DCIM");scan.setEnabled(false);scan.setOnClickListener(v->startScan());root.addView(scan);
-        ScrollView scroll=new ScrollView(this);report=new TextView(this);report.setTextColor(Color.WHITE);report.setTextSize(14);report.setPadding(0,14,0,20);scroll.addView(report);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        ScrollView scroll=new ScrollView(this);report=new TextView(this);report.setTextColor(Color.WHITE);report.setTextSize(14);report.setTextIsSelectable(true);report.setPadding(0,14,0,20);scroll.addView(report);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         Shizuku.addRequestPermissionResultListener(permissionListener);Shizuku.addBinderReceivedListenerSticky(binderListener);Shizuku.addBinderDeadListener(deadListener);
         status.setText("Selecciona DCIM para comenzar.");pickDcim();
@@ -67,7 +67,7 @@ public class DcimAuditActivity extends Activity {
             String base="primary".equalsIgnoreCase(parts[0])?"/storage/emulated/0":"/storage/"+parts[0];
             File f=new File(base+"/"+parts[1].replaceAll("/+$","")).getCanonicalFile();
             if(!"DCIM".equals(f.getName()))throw new IllegalArgumentException("No se pudo confirmar la carpeta DCIM seleccionada.");
-            getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);dcimPath=f.getPath();
+            getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);dcimPath=f.getPath();selectedVolume=parts[0];
             report.setText("Carpeta seleccionada:\n"+dcimPath+"\n\nPulsa «Analizar DCIM» para iniciar la revisión.");connectOrRequest();
         }catch(Exception e){dcimPath=null;scan.setEnabled(false);new AlertDialog.Builder(this).setTitle("Selecciona DCIM").setMessage(e.getMessage()+"\n\nAbre el almacenamiento y selecciona la carpeta DCIM.").setPositiveButton("Volver a elegir",(d,w)->pickDcim()).setNegativeButton("Cerrar",null).show();}
     }
@@ -94,9 +94,9 @@ public class DcimAuditActivity extends Activity {
         }catch(Exception e){runOnUiThread(()->{status.setText("No se pudo completar el análisis: "+e.getClass().getSimpleName()+" · "+e.getMessage());scanning=false;scan.setEnabled(true);choose.setEnabled(true);});}},"dcim-audit").start();
     }
     private int countMediaStoreRows(){
-        int total=0;if(android.os.Build.VERSION.SDK_INT<29)return total;Set<String> volumes=new LinkedHashSet<>();
-        try{volumes.addAll(MediaStore.getExternalVolumeNames(this));}catch(Exception ignored){}
-        for(String volume:volumes)for(Uri uri:new Uri[]{MediaStore.Images.Media.getContentUri(volume),MediaStore.Video.Media.getContentUri(volume)}){
+        int total=0;if(android.os.Build.VERSION.SDK_INT<29||selectedVolume==null)return total;
+        String volume="primary".equalsIgnoreCase(selectedVolume)?MediaStore.VOLUME_EXTERNAL_PRIMARY:selectedVolume;
+        for(Uri uri:new Uri[]{MediaStore.Images.Media.getContentUri(volume),MediaStore.Video.Media.getContentUri(volume)}){
             try(Cursor c=getContentResolver().query(uri,new String[]{MediaStore.MediaColumns._ID},MediaStore.MediaColumns.RELATIVE_PATH+" LIKE ?",new String[]{"DCIM/%"},null)){if(c!=null)total+=c.getCount();}catch(Exception ignored){}
         }return total;
     }
