@@ -19,6 +19,7 @@ import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
+import android.os.Environment;
 import android.provider.MediaStore;
 import android.os.Handler;
 import android.os.Looper;
@@ -37,6 +38,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.exifinterface.media.ExifInterface;
 import java.io.InputStream;
+import java.io.FileInputStream;
 import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -44,7 +46,6 @@ import java.util.concurrent.Executors;
 public class ViewerActivity extends Activity {
     private final ArrayList<String> sequence=new ArrayList<>();
     private final ExecutorService imageLoader=Executors.newSingleThreadExecutor();
-    private final ExecutorService sequenceLoader=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Matrix matrix=new Matrix();
     private ImageView image;
@@ -129,47 +130,6 @@ public class ViewerActivity extends Activity {
             return true;
         });
         showPhoto(index);
-        if(getIntent().getBooleanExtra("viewer_query_media",false))loadCompleteSequence();
-    }
-
-    private void loadCompleteSequence(){
-        final String requestedVolume=getIntent().getStringExtra("viewer_volume");
-        final String bucket=getIntent().getStringExtra("viewer_bucket");
-        final String relativePath=getIntent().getStringExtra("viewer_relative_path");
-        final String sort=getIntent().getStringExtra("viewer_sort");
-        final boolean ascending=getIntent().getBooleanExtra("viewer_ascending",false);
-        try{
-            sequenceLoader.execute(()->{
-                ArrayList<String> complete=new ArrayList<>();
-                java.util.LinkedHashSet<String> volumes=new java.util.LinkedHashSet<>();
-                if(requestedVolume!=null&&!requestedVolume.isEmpty())volumes.add(requestedVolume);
-                else if(Build.VERSION.SDK_INT>=29){
-                    try{volumes.addAll(MediaStore.getExternalVolumeNames(this));}catch(Exception ignored){}
-                }else volumes.add("external");
-                for(String volume:volumes){
-                    try{
-                        Uri collection=Build.VERSION.SDK_INT>=29?MediaStore.Images.Media.getContentUri(volume):MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                        String selection=bucket!=null&&!bucket.isEmpty()
-                            ?MediaStore.Images.ImageColumns.BUCKET_ID+"=?"
-                            :(relativePath!=null&&!relativePath.isEmpty()?MediaStore.MediaColumns.RELATIVE_PATH+"=?":null);
-                        String[] args=selection==null?null:new String[]{bucket!=null&&!bucket.isEmpty()?bucket:relativePath};
-                        String order;
-                        if("name".equals(sort))order=MediaStore.MediaColumns.DISPLAY_NAME+(ascending?" ASC":" DESC");
-                        else if("size".equals(sort))order=MediaStore.MediaColumns.SIZE+(ascending?" ASC":" DESC");
-                        else order=MediaStore.MediaColumns.DATE_ADDED+(ascending?" ASC":" DESC");
-                        try(Cursor cursor=getContentResolver().query(collection,new String[]{MediaStore.MediaColumns._ID},selection,args,order)){
-                            if(cursor!=null){int id=cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID);while(cursor.moveToNext())complete.add(ContentUris.withAppendedId(collection,cursor.getLong(id)).toString());}
-                        }
-                    }catch(Exception ignored){}
-                }
-                if(!complete.isEmpty())main.post(()->{
-                    if(isFinishing()||isDestroyed())return;
-                    String current=sequence.isEmpty()?null:sequence.get(Math.max(0,Math.min(index,sequence.size()-1)));
-                    int newIndex=current==null?-1:complete.indexOf(current);
-                    if(newIndex>=0){sequence.clear();sequence.addAll(complete);index=newIndex;}
-                });
-            });
-        }catch(Exception ignored){}
     }
 
     private float matrixScale(){
@@ -201,27 +161,65 @@ public class ViewerActivity extends Activity {
         matrix.postTranslate(dx,dy);
     }
 
-    private Bitmap decodeOriginal(Uri uri) throws Exception {
-        // Android's ImageDecoder handles modern formats (HEIF/HEIC, AVIF and
-        // camera RAW where supported) that BitmapFactory may fail to decode.
+    private File resolveReadableFile(Uri uri){
+        try{
+            if("file".equalsIgnoreCase(uri.getScheme())){
+                File file=new File(uri.getPath());return file.isFile()&&file.canRead()?file:null;
+            }
+            if(!"content".equalsIgnoreCase(uri.getScheme())||Build.VERSION.SDK_INT<30||!Environment.isExternalStorageManager())return null;
+            try(Cursor cursor=getContentResolver().query(uri,new String[]{MediaStore.MediaColumns.DATA},null,null,null)){
+                if(cursor!=null&&cursor.moveToFirst()){
+                    int column=cursor.getColumnIndex(MediaStore.MediaColumns.DATA);
+                    if(column>=0){String path=cursor.getString(column);if(path!=null&&!path.isEmpty()){File file=new File(path);if(file.isFile()&&file.canRead())return file;}}
+                }
+            }
+        }catch(Exception ignored){}
+        return null;
+    }
+
+    private InputStream openMediaStream(Uri uri) throws Exception{
+        if("file".equalsIgnoreCase(uri.getScheme())){
+            File file=resolveReadableFile(uri);if(file==null)throw new java.io.FileNotFoundException(uri.getPath());
+            return new FileInputStream(file);
+        }
+        try{
+            InputStream input=openMediaStream(uri);
+            if(input!=null)return input;
+        }catch(Exception providerFailure){
+            File file=resolveReadableFile(uri);
+            if(file!=null)return new FileInputStream(file);
+            throw providerFailure;
+        }
+        File file=resolveReadableFile(uri);
+        if(file!=null)return new FileInputStream(file);
+        throw new java.io.FileNotFoundException("Android no entregó un flujo de lectura para "+uri);
+    }
+
+    private Bitmap decodeSource(ImageDecoder.Source source) throws Exception{
+        return ImageDecoder.decodeBitmap(source,(decoder,info,sourceInfo)->{
+            int width=info.getSize().getWidth(),height=info.getSize().getHeight();
+            ActivityManager manager=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
+            long memoryClass=manager==null?256L:manager.getMemoryClass();
+            long maxPixels=Math.min(48_000_000L,Math.max(24_000_000L,memoryClass*1024L*1024L/10L));
+            int sample=1;
+            while(((long)width/sample)*((long)height/sample)>maxPixels||Math.max(width,height)/sample>10000)sample*=2;
+            decoder.setTargetSampleSize(sample);
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+        });
+    }
+
+    private Bitmap decodeOriginal(Uri uri) throws Exception{
+        File local=resolveReadableFile(uri);
         if(Build.VERSION.SDK_INT>=28){
-            try{
-                ImageDecoder.Source source=ImageDecoder.createSource(getContentResolver(),uri);
-                return ImageDecoder.decodeBitmap(source,(decoder,info,sourceInfo)->{
-                    int width=info.getSize().getWidth(),height=info.getSize().getHeight();
-                    ActivityManager manager=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
-                    long memoryClass=manager==null?256L:manager.getMemoryClass();
-                    long maxPixels=Math.min(48_000_000L,Math.max(24_000_000L,memoryClass*1024L*1024L/10L));
-                    int sample=1;
-                    while(((long)width/sample)*((long)height/sample)>maxPixels
-                            ||Math.max(width,height)/sample>10000)sample*=2;
-                    decoder.setTargetSampleSize(sample);
-                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                });
-            }catch(OutOfMemoryError e){throw e;}
+            if(local!=null){
+                try{return decodeSource(ImageDecoder.createSource(local));}
+                catch(OutOfMemoryError e){throw e;}
+                catch(Exception ignored){}
+            }
+            try{return decodeSource(ImageDecoder.createSource(getContentResolver(),uri));}
+            catch(OutOfMemoryError e){throw e;}
             catch(Exception modernDecoderFailure){
-                // Preserve compatibility with formats handled by the legacy decoder.
-                return decodeWithBitmapFactory(uri);
+                if(local!=null)try{return decodeSource(ImageDecoder.createSource(local));}catch(Exception ignored){}
             }
         }
         return decodeWithBitmapFactory(uri);
@@ -302,7 +300,7 @@ public class ViewerActivity extends Activity {
                         message.setVisibility(View.GONE);
                     }else{
                         if(image.getDrawable()==null)message.setVisibility(View.VISIBLE);
-                        message.setText("No se pudo abrir la fotografía original.\n"+(failure==null?"":failure));
+                        message.setText("No se pudo abrir la fotografía original.\n"+(failure==null?"":failure)+"\n\nOrigen: "+uri);
                     }
                 });
             });
@@ -348,6 +346,6 @@ public class ViewerActivity extends Activity {
     }
 
     @Override protected void onDestroy(){
-        loadToken++;imageLoader.shutdownNow();sequenceLoader.shutdownNow();super.onDestroy();
+        loadToken++;imageLoader.shutdownNow();super.onDestroy();
     }
 }
