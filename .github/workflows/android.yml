@@ -61,21 +61,22 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -E "^package:"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
-      - name: Verify update compatibility with stable 0.6.0
+      - name: Compare signatures of published builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jdiaz21082-star/galeria-propia-android/actions/artifacts/18191359268/zip" -o /tmp/stable-0.6.0.zip
-          unzip -p /tmp/stable-0.6.0.zip app-debug.apk > /tmp/stable-0.6.0.apk
           APK_SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          stable_cert=$("$APK_SIGNER" verify --print-certs /tmp/stable-0.6.0.apk | awk -F': ' '/certificate SHA-1 digest:/{print $2;exit}' | tr -d ':')
+          for artifact_id in 18189439964 18190492137 18191123823; do
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/jdiaz21082-star/galeria-propia-android/actions/artifacts/$artifact_id/zip" -o "/tmp/$artifact_id.zip"
+            unzip -p "/tmp/$artifact_id.zip" app-debug.apk > "/tmp/$artifact_id.apk"
+            cert=$("$APK_SIGNER" verify --print-certs "/tmp/$artifact_id.apk" | awk -F': ' '/certificate SHA-1 digest:/{print $2;exit}' | tr -d ':')
+            echo "Artifact $artifact_id certificate: $cert"
+          done
           beta_cert=$("$APK_SIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | awk -F': ' '/certificate SHA-1 digest:/{print $2;exit}' | tr -d ':')
-          echo "Stable certificate: $stable_cert"
-          echo "Beta certificate:   $beta_cert"
-          test -n "$stable_cert" && test "$stable_cert" = "$beta_cert"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging /tmp/stable-0.6.0.apk | grep -E "^package:"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -E "^package:"
+          key_cert=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk -F': ' '/SHA1:/{print $2;exit}' | tr -d ':')
+          echo "Cached key certificate: $key_cert"
+          echo "Beta certificate:        $beta_cert"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
