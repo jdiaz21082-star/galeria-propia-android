@@ -296,14 +296,14 @@ public class NomediaRecoveryActivity extends Activity {
                 if (mediaPaths.isEmpty()) finishDeletion(removed.size(), failed.size());
                 else {
                     final int batchSize = 200;
-                    final int batches = (mediaPaths.size() + batchSize - 1) / batchSize;
+                    final int expectedCallbacks = mediaPaths.size();
                     final int[] completed = {0};
                     for (int start = 0; start < mediaPaths.size(); start += batchSize) {
                         String[] batch = mediaPaths.subList(start, Math.min(start + batchSize, mediaPaths.size())).toArray(new String[0]);
                         MediaScannerConnection.scanFile(this, batch, null, (path, uri) -> {
                             synchronized (completed) {
                                 completed[0]++;
-                                if (completed[0] == batches) runOnUiThread(() -> finishDeletion(removed.size(), failed.size()));
+                                if (completed[0] == expectedCallbacks) runOnUiThread(() -> finishDeletion(removed.size(), failed.size()));
                             }
                         });
                     }
