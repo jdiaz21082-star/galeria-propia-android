@@ -211,10 +211,9 @@ public class MainActivity extends Activity {
         FrameLayout content=new FrameLayout(this);
         grid=new GridView(this);grid.setBackgroundColor(BLACK);grid.setNumColumns(columns);grid.setVerticalSpacing(2);grid.setHorizontalSpacing(2);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
-        // Route all taps through GridView itself. This avoids child mosaics and
-        // recycled cell listeners swallowing taps on some album covers.
-        grid.setOnItemClickListener((parent,view,position,id)->handleGridItemClick(position));
-        grid.setOnItemLongClickListener((parent,view,position,id)->handleGridItemLongClick(position));
+        // Each recycled cell owns its click handlers. This is the proven
+        // AdapterView pattern used by the working 0.16.0 build; do not route
+        // album taps through GridView's item dispatch.
         grid.setOnTouchListener((v,e)->{scaleDetector.onTouchEvent(e);return false;});
         emptyState=text("No hay elementos para mostrar.",16,MUTED);emptyState.setGravity(Gravity.CENTER);emptyState.setPadding(28,20,28,20);
         content.addView(grid,new FrameLayout.LayoutParams(-1,-1));
@@ -444,6 +443,7 @@ public class MainActivity extends Activity {
                 found.add(item);count++;
                 Album album=albumMap.get(key);
                 if(album==null){album=new Album(key,folder,isVideo?null:uri,relativePath);albumMap.put(key,album);}
+                album.items.add(item);
                 if(!isVideo){if(album.cover==null)album.cover=uri;if(album.covers.size()<4&&!album.covers.contains(uri))album.covers.add(uri);}
                 album.count++;
             }
@@ -469,35 +469,20 @@ public class MainActivity extends Activity {
     private void rebuildVisiblePhotos(){
         visiblePhotos.clear();
         if(albumMode)return;
-        Album selectedAlbum=null;
         if(!scopedBucketId.isEmpty()){
+            Album selectedAlbum=null;
             for(Album a:albums)if(scopedBucketId.equals(a.id)){selectedAlbum=a;break;}
-            for(Photo p:photos)if(scopedBucketId.equals(p.bucketId))visiblePhotos.add(p);
-            // Repair partial/missing BUCKET_ID matches with the exact relative path.
-            if(selectedAlbum!=null&&!selectedAlbum.relativePath.isEmpty()
-                    &&visiblePhotos.size()<selectedAlbum.count){
-                HashSet<String> included=new HashSet<>();
-                for(Photo p:visiblePhotos)included.add(p.uri.toString());
-                String volume="";
-                int marker=scopedBucketId.indexOf(':',7);
-                if(scopedBucketId.startsWith("volume:")&&marker>7)volume=scopedBucketId.substring(7,marker);
-                for(Photo p:photos){
-                    boolean sameVolume=volume.isEmpty()||p.bucketId.startsWith("volume:"+volume+":");
-                    if(sameVolume&&selectedAlbum.relativePath.equals(p.relativePath)
-                            &&included.add(p.uri.toString()))visiblePhotos.add(p);
-                }
+            // The album owns the exact Photo objects collected while MediaStore
+            // was read. Opening it no longer depends on reconstructing a match
+            // from BUCKET_ID or RELATIVE_PATH after the tap.
+            if(selectedAlbum!=null)visiblePhotos.addAll(selectedAlbum.items);
+            // Compatibility fallback for providers that returned no in-memory
+            // association (for example a partially indexed legacy collection).
+            if(visiblePhotos.isEmpty()){
+                for(Photo p:photos)if(scopedBucketId.equals(p.bucketId))visiblePhotos.add(p);
             }
-            // Last-resort recovery for older providers that do not expose RELATIVE_PATH.
             if(visiblePhotos.isEmpty()&&selectedAlbum!=null){
-                String volume="";
-                if(scopedBucketId.startsWith("volume:")){
-                    int end=scopedBucketId.indexOf(':',7);
-                    if(end>7)volume=scopedBucketId.substring(7,end);
-                }
-                for(Photo p:photos){
-                    boolean sameVolume=volume.isEmpty()||p.bucketId.startsWith("volume:"+volume+":");
-                    if(sameVolume&&p.folder.equalsIgnoreCase(selectedAlbum.name))visiblePhotos.add(p);
-                }
+                for(Photo p:photos)if(p.folder.equalsIgnoreCase(selectedAlbum.name))visiblePhotos.add(p);
             }
         }else{
             for(Photo p:photos){
@@ -507,7 +492,9 @@ public class MainActivity extends Activity {
             }
         }
         if(!scopedBucketId.isEmpty()&&visiblePhotos.isEmpty()){
-            if(selectedAlbum!=null)Toast.makeText(this,"No se pudieron asociar los archivos de «"+selectedAlbum.name+"» con MediaStore.",Toast.LENGTH_LONG).show();
+            String folder=scopedBucketId;
+            for(Album a:albums)if(scopedBucketId.equals(a.id)){folder=a.name;break;}
+            Toast.makeText(this,"La carpeta «"+folder+"» no tiene elementos indexados en MediaStore.",Toast.LENGTH_LONG).show();
         }
     }
     private void applySort(){
@@ -519,6 +506,7 @@ public class MainActivity extends Activity {
         else if("size".equals(sort))comp=Comparator.comparingLong(p->p.size);
         else comp=Comparator.comparingLong(p->p.date);
         if(!ascending)comp=comp.reversed();Collections.sort(photos,comp);
+        for(Album album:albums)Collections.sort(album.items,comp);
     }
     private void showMainMenu(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
@@ -847,10 +835,11 @@ public class MainActivity extends Activity {
                 label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);label.setClickable(false);label.setFocusable(false);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
             }
             image=(ImageView)cell.getChildAt(0);mosaic=(GridLayout)cell.getChildAt(1);label=(TextView)cell.getChildAt(2);
-            // GridView dispatches item clicks through child.performClick().
-            // Keep the cell clickable so OnItemClickListener can receive taps;
-            // the individual thumbnail/mosaic children remain non-clickable.
-            cell.setClickable(true);cell.setEnabled(true);cell.setFocusable(false);cell.setOnClickListener(null);cell.setOnLongClickListener(null);
+            // Attach handlers to the actual recycled cell. Image, mosaic,
+            // tiles and label remain non-clickable so every tap reaches it.
+            cell.setEnabled(true);cell.setFocusable(false);
+            cell.setOnClickListener(v->handleGridItemClick(pos));
+            cell.setOnLongClickListener(v->handleGridItemLongClick(pos));
             if(albumMode){
                 Album a=albums.get(pos);label.setVisibility(View.VISIBLE);image.setVisibility(View.GONE);
                 label.setText((selectedAlbums.contains(a.id)?"✓ ":"")+a.name+" · "+a.count);
@@ -889,5 +878,5 @@ public class MainActivity extends Activity {
     }
     private static class NavState{final boolean albumMode,videoMode;final String filter,bucketId;NavState(boolean a,boolean v,String f,String b){albumMode=a;videoMode=v;filter=f;bucketId=b==null?"":b;} NavState(boolean a,boolean v,String f){this(a,v,f,"");} NavState(boolean a,String f){this(a,false,f,"");}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,relativePath,location;final long date,size;final int width,height;final boolean isVideo;Photo(Uri u,String n,long d,long s,String f,String b,int w,int h,String path,String loc,boolean video){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;width=w;height=h;relativePath=path==null?"":path;location=loc;isVideo=video;}}
-    private static class Album{final String id,name,relativePath;Uri cover;final ArrayList<Uri> covers=new ArrayList<>(4);int count=0;Album(String i,String n,Uri u,String path){id=i;name=n;cover=u;relativePath=path==null?"":path;if(u!=null)covers.add(u);}}
+    private static class Album{final String id,name,relativePath;final ArrayList<Photo> items=new ArrayList<>();Uri cover;final ArrayList<Uri> covers=new ArrayList<>(4);int count=0;Album(String i,String n,Uri u,String path){id=i;name=n;cover=u;relativePath=path==null?"":path;if(u!=null)covers.add(u);}}
 }
