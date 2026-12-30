@@ -116,6 +116,7 @@ public class MainActivity extends Activity {
         scaleDetector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             @Override public boolean onScale(ScaleGestureDetector d){
                 int next=columns+(d.getScaleFactor()<1?1:-1);
+                if(albumMode)return false;
                 columns=Math.max(2,Math.min(7,next));
                 viewPreferences.edit().putInt("columns",columns).apply();
                 grid.setNumColumns(columns); adapter.notifyDataSetChanged(); return true;
@@ -243,18 +244,29 @@ public class MainActivity extends Activity {
     }
     private void setMode(boolean albumsMode){navigateTo(albumsMode,"");}
     private void setVideoMode(){
-        if(!videoMode || albumMode || !filter.isEmpty())history.push(new NavState(albumMode,videoMode,filter,scopedBucketId));
+        if(!videoMode || albumMode || !filter.isEmpty())history.push(captureNavState());
         albumMode=false;videoMode=true;filter="";scopedBucketId="";personFilterId=-1;personFilterName="";activePersonUris.clear();
         selected.clear();selectedAlbums.clear();albumSelectionMode=false;updateHeader();adapter.notifyDataSetChanged();
     }
     private void navigateTo(boolean albumsMode,String newFilter){
         if(this.albumMode!=albumsMode || this.videoMode || !this.filter.equals(newFilter)){
-            history.push(new NavState(this.albumMode,this.videoMode,this.filter,scopedBucketId));
+            history.push(captureNavState());
         }
         this.albumMode=albumsMode;this.videoMode=false;this.filter=newFilter;
         scopedBucketId=newFilter!=null&&newFilter.startsWith("bucket:")?newFilter.substring(7):"";
         personFilterId=-1;personFilterName="";activePersonUris.clear();selected.clear();selectedAlbums.clear();albumSelectionMode=false;
         updateHeader();adapter.notifyDataSetChanged();
+    }
+    private NavState captureNavState(){
+        int first=grid==null?0:grid.getFirstVisiblePosition();
+        View child=grid==null?null:grid.getChildAt(0);
+        int top=child==null?0:child.getTop();
+        return new NavState(albumMode,videoMode,filter,scopedBucketId,first,top);
+    }
+    private void restoreNavState(NavState previous){
+        albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;scopedBucketId=previous.bucketId;
+        updateHeader();adapter.notifyDataSetChanged();
+        if(grid!=null)grid.post(()->grid.setSelectionFromTop(Math.max(0,Math.min(previous.firstVisible,Math.max(0,adapter.getCount()-1))),previous.topOffset));
     }
     @Override public void onBackPressed(){
         if(!selected.isEmpty()){
@@ -265,12 +277,11 @@ public class MainActivity extends Activity {
         }
         if(personFilterId>=0){
             personFilterId=-1;personFilterName="";activePersonUris.clear();
-            if(!history.isEmpty()){NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;scopedBucketId=previous.bucketId;}
+            if(!history.isEmpty()){restoreNavState(history.pop());return;}
             updateHeader();adapter.notifyDataSetChanged();return;
         }
         if(!history.isEmpty()){
-            NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;scopedBucketId=filter.startsWith("bucket:")?filter.substring(7):"";
-            updateHeader();adapter.notifyDataSetChanged();return;
+            restoreNavState(history.pop());return;
         }
         if(albumMode){super.onBackPressed();return;}
         if(videoMode){videoMode=false;updateHeader();adapter.notifyDataSetChanged();return;}
@@ -278,6 +289,7 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
     private void updateHeader(){
+        if(grid!=null)grid.setNumColumns(albumMode?2:columns);
         rebuildVisiblePhotos();
         title.setText(personFilterId>=0?personFilterName:(albumMode?"Carpetas":(videoMode?"Vídeos":"Fotografías")));
         updateStatus();
@@ -546,7 +558,7 @@ public class MainActivity extends Activity {
     }
     private void chooseColumns(){
         String[] opts={"2 columnas","3 columnas","4 columnas","5 columnas","6 columnas","7 columnas"};
-        new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;viewPreferences.edit().putInt("columns",columns).apply();grid.setNumColumns(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
+        new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;viewPreferences.edit().putInt("columns",columns).apply();grid.setNumColumns(albumMode?2:columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
     }
     private void showSearch(){
         EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Ej.: rojo, playa, nombre:foto, fecha:2026-12-30");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
@@ -704,7 +716,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(person.displayName()+" · "+person.photoCount+" fotografías")
             .setItems(actions,(dialog,which)->{
                 if(which==0){
-                    history.push(new NavState(albumMode,videoMode,filter,scopedBucketId));
+                    history.push(captureNavState());
                     personFilterId=person.id;
                     personFilterName=person.displayName();scopedBucketId="";
                     activePersonUris=smartOrganizer.getPersonPhotoUris(person.id);
@@ -858,8 +870,9 @@ public class MainActivity extends Activity {
                 loadThumb(uri,image);
                 cell.setBackgroundColor(selected.contains(uri)?0xff164a46:BLACK);
             }
-            int available=Math.max(1,parent.getWidth()-parent.getPaddingLeft()-parent.getPaddingRight()-(columns-1)*grid.getHorizontalSpacing());
-            int cellSize=Math.max(1,available/columns);
+            int effectiveColumns=albumMode?2:columns;
+            int available=Math.max(1,parent.getWidth()-parent.getPaddingLeft()-parent.getPaddingRight()-(effectiveColumns-1)*grid.getHorizontalSpacing());
+            int cellSize=Math.max(1,available/effectiveColumns);
             cell.setLayoutParams(new GridView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,cellSize));return cell;
         }
     }
@@ -876,7 +889,7 @@ public class MainActivity extends Activity {
             .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
             .into(target);
     }
-    private static class NavState{final boolean albumMode,videoMode;final String filter,bucketId;NavState(boolean a,boolean v,String f,String b){albumMode=a;videoMode=v;filter=f;bucketId=b==null?"":b;} NavState(boolean a,boolean v,String f){this(a,v,f,"");} NavState(boolean a,String f){this(a,false,f,"");}}
+    private static class NavState{final boolean albumMode,videoMode;final String filter,bucketId;final int firstVisible,topOffset;NavState(boolean a,boolean v,String f,String b,int first,int top){albumMode=a;videoMode=v;filter=f;bucketId=b==null?"":b;firstVisible=first;topOffset=top;}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,relativePath,location;final long date,size;final int width,height;final boolean isVideo;Photo(Uri u,String n,long d,long s,String f,String b,int w,int h,String path,String loc,boolean video){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;width=w;height=h;relativePath=path==null?"":path;location=loc;isVideo=video;}}
     private static class Album{final String id,name,relativePath;final ArrayList<Photo> items=new ArrayList<>();Uri cover;final ArrayList<Uri> covers=new ArrayList<>(4);int count=0;Album(String i,String n,Uri u,String path){id=i;name=n;cover=u;relativePath=path==null?"":path;if(u!=null)covers.add(u);}}
 }
