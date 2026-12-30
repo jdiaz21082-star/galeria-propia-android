@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <application android:theme="@android:style/Theme.Material.NoActionBar"
-        android:label="Galería Propia" android:allowBackup="false"
+        android:label="Galería Propia · Beta" android:allowBackup="false"
         android:usesCleartextTraffic="false">
         <activity android:name=".ViewerActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">
