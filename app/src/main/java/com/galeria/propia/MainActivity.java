@@ -129,8 +129,10 @@ public class MainActivity extends Activity {
                 grid.setNumColumns(columns); adapter.notifyDataSetChanged(); return true;
             }
         });
-        if(hasPermission()){loadPhotos();showLimitedAccessNotice();} else requestGalleryPermissions();
-        if(Build.VERSION.SDK_INT>=30&&!hasAllFilesAccess())showAllFilesAccessPrompt();
+        if(hasPermission()){
+            loadPhotos();showLimitedAccessNotice();
+            if(Build.VERSION.SDK_INT>=30&&!hasAllFilesAccess())showAllFilesAccessPrompt();
+        }else requestGalleryPermissions();
     }
     @Override protected void onResume(){
         super.onResume();
