@@ -1,6 +1,8 @@
 package com.galeria.propia;
 
 import android.app.Activity;
+import android.content.ContentUris;
+import android.database.Cursor;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Intent;
@@ -13,6 +15,8 @@ import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
+import android.provider.MediaStore;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
@@ -37,6 +41,7 @@ import java.util.concurrent.Executors;
 public class ViewerActivity extends Activity {
     private final ArrayList<String> sequence=new ArrayList<>();
     private final ExecutorService imageLoader=Executors.newSingleThreadExecutor();
+    private final ExecutorService sequenceLoader=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Matrix matrix=new Matrix();
     private ImageView image;
@@ -121,6 +126,44 @@ public class ViewerActivity extends Activity {
             return true;
         });
         showPhoto(index);
+        if(getIntent().getBooleanExtra("viewer_query_media",false))loadCompleteSequence();
+    }
+
+    private void loadCompleteSequence(){
+        final String requestedVolume=getIntent().getStringExtra("viewer_volume");
+        final String bucket=getIntent().getStringExtra("viewer_bucket");
+        final String sort=getIntent().getStringExtra("viewer_sort");
+        final boolean ascending=getIntent().getBooleanExtra("viewer_ascending",false);
+        try{
+            sequenceLoader.execute(()->{
+                ArrayList<String> complete=new ArrayList<>();
+                java.util.LinkedHashSet<String> volumes=new java.util.LinkedHashSet<>();
+                if(requestedVolume!=null&&!requestedVolume.isEmpty())volumes.add(requestedVolume);
+                else if(Build.VERSION.SDK_INT>=29){
+                    try{volumes.addAll(MediaStore.getExternalVolumeNames(this));}catch(Exception ignored){}
+                }else volumes.add("external");
+                for(String volume:volumes){
+                    try{
+                        Uri collection=Build.VERSION.SDK_INT>=29?MediaStore.Images.Media.getContentUri(volume):MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                        String selection=bucket!=null&&!bucket.isEmpty()?MediaStore.Images.ImageColumns.BUCKET_ID+"=?":null;
+                        String[] args=selection==null?null:new String[]{bucket};
+                        String order;
+                        if("name".equals(sort))order=MediaStore.MediaColumns.DISPLAY_NAME+(ascending?" ASC":" DESC");
+                        else if("size".equals(sort))order=MediaStore.MediaColumns.SIZE+(ascending?" ASC":" DESC");
+                        else order=MediaStore.MediaColumns.DATE_ADDED+(ascending?" ASC":" DESC");
+                        try(Cursor cursor=getContentResolver().query(collection,new String[]{MediaStore.MediaColumns._ID},selection,args,order)){
+                            if(cursor!=null){int id=cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID);while(cursor.moveToNext())complete.add(ContentUris.withAppendedId(collection,cursor.getLong(id)).toString());}
+                        }
+                    }catch(Exception ignored){}
+                }
+                if(!complete.isEmpty())main.post(()->{
+                    if(isFinishing()||isDestroyed())return;
+                    String current=sequence.isEmpty()?null:sequence.get(Math.max(0,Math.min(index,sequence.size()-1)));
+                    int newIndex=current==null?-1:complete.indexOf(current);
+                    if(newIndex>=0){sequence.clear();sequence.addAll(complete);index=newIndex;}
+                });
+            });
+        }catch(Exception ignored){}
     }
 
     private float matrixScale(){
@@ -258,6 +301,6 @@ public class ViewerActivity extends Activity {
     }
 
     @Override protected void onDestroy(){
-        loadToken++;imageLoader.shutdownNow();super.onDestroy();
+        loadToken++;imageLoader.shutdownNow();sequenceLoader.shutdownNow();super.onDestroy();
     }
 }
