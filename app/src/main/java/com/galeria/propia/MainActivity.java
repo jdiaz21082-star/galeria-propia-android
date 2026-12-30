@@ -55,6 +55,8 @@ import java.util.Locale;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
 
 public class MainActivity extends Activity {
     private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa, ACCENT=0xff80cbc4;
@@ -394,11 +396,36 @@ public class MainActivity extends Activity {
     private HashSet<Uri> photoUris(){HashSet<Uri>s=new HashSet<>();for(Photo p:photos)s.add(p.uri);return s;}
     private void rebuildVisiblePhotos(){
         visiblePhotos.clear();
-        if(!albumMode)for(Photo p:photos){
-            if(!scopedBucketId.isEmpty()&&!scopedBucketId.equals(p.bucketId))continue;
-            boolean typeMatches=filter.startsWith("bucket:")?true:(personFilterId>=0?!p.isVideo:(videoMode?p.isVideo:!p.isVideo));
-            boolean queryMatches=filter.isEmpty()||filter.startsWith("bucket:")||matches(p);
-            if(typeMatches&&(personFilterId>=0?activePersonUris.contains(p.uri.toString()):queryMatches))visiblePhotos.add(p);
+        if(albumMode)return;
+        if(!scopedBucketId.isEmpty()){
+            for(Photo p:photos)if(scopedBucketId.equals(p.bucketId))visiblePhotos.add(p);
+            // Some Android/SD-card providers return inconsistent BUCKET_ID values.
+            // If the exact key has no rows, recover by folder name within the same volume.
+            if(visiblePhotos.isEmpty()){
+                Album selectedAlbum=null;
+                for(Album a:albums)if(scopedBucketId.equals(a.id)){selectedAlbum=a;break;}
+                if(selectedAlbum!=null){
+                    String volume="";
+                    if(scopedBucketId.startsWith("volume:")){
+                        int end=scopedBucketId.indexOf(':',7);
+                        if(end>7)volume=scopedBucketId.substring(7,end);
+                    }
+                    for(Photo p:photos){
+                        boolean sameVolume=volume.isEmpty()||p.bucketId.startsWith("volume:"+volume+":");
+                        if(sameVolume&&p.folder.equalsIgnoreCase(selectedAlbum.name))visiblePhotos.add(p);
+                    }
+                }
+            }
+        }else{
+            for(Photo p:photos){
+                boolean typeMatches=personFilterId>=0?!p.isVideo:(videoMode?p.isVideo:!p.isVideo);
+                boolean queryMatches=filter.isEmpty()||filter.startsWith("bucket:")||matches(p);
+                if(typeMatches&&(personFilterId>=0?activePersonUris.contains(p.uri.toString()):queryMatches))visiblePhotos.add(p);
+            }
+        }
+        if(!scopedBucketId.isEmpty()&&visiblePhotos.isEmpty()){
+            Album selectedAlbum=null;for(Album a:albums)if(scopedBucketId.equals(a.id)){selectedAlbum=a;break;}
+            if(selectedAlbum!=null)Toast.makeText(this,"No se pudieron asociar los archivos de «"+selectedAlbum.name+"» con MediaStore.",Toast.LENGTH_LONG).show();
         }
     }
     private void applySort(){
@@ -742,9 +769,10 @@ public class MainActivity extends Activity {
                 Album a=albums.get(pos);label.setVisibility(View.VISIBLE);image.setVisibility(View.GONE);
                 label.setText((selectedAlbums.contains(a.id)?"✓ ":"")+a.name+" · "+a.count);
                 cell.setBackgroundColor(selectedAlbums.contains(a.id)?0xff164a46:BLACK);
+                mosaic.setClickable(false);mosaic.setFocusable(false);cell.setClickable(true);cell.setFocusable(true);
                 if(folderGridView){
                     mosaic.setVisibility(View.VISIBLE);
-                    while(mosaic.getChildCount()<4){int tileIndex=mosaic.getChildCount();ImageView tile=new ImageView(MainActivity.this);tile.setScaleType(ImageView.ScaleType.CENTER_CROP);GridLayout.LayoutParams glp=new GridLayout.LayoutParams(GridLayout.spec(tileIndex/2,1,1f),GridLayout.spec(tileIndex%2,1,1f));glp.width=0;glp.height=0;glp.setMargins(1,1,1,1);mosaic.addView(tile,glp);}
+                    while(mosaic.getChildCount()<4){int tileIndex=mosaic.getChildCount();ImageView tile=new ImageView(MainActivity.this);tile.setScaleType(ImageView.ScaleType.CENTER_CROP);tile.setClickable(false);tile.setFocusable(false);GridLayout.LayoutParams glp=new GridLayout.LayoutParams(GridLayout.spec(tileIndex/2,1,1f),GridLayout.spec(tileIndex%2,1,1f));glp.width=0;glp.height=0;glp.setMargins(1,1,1,1);mosaic.addView(tile,glp);}
                     for(int t=0;t<4;t++){ImageView tile=(ImageView)mosaic.getChildAt(t);if(t<a.covers.size()){tile.setVisibility(View.VISIBLE);loadThumb(a.covers.get(t),tile);}else{tile.setVisibility(View.INVISIBLE);}}
                 }else{mosaic.setVisibility(View.GONE);image.setVisibility(View.VISIBLE);if(a.cover!=null)loadThumb(a.cover,image);}
                 cell.setOnClickListener(v->{
@@ -804,21 +832,17 @@ public class MainActivity extends Activity {
         }
     }
     private void loadThumb(Uri uri,ImageView target){
-        String key=uri.toString();target.setTag(key);Bitmap cached=cache.get(key);
-        if(cached!=null){target.setImageBitmap(cached);return;}target.setImageDrawable(null);
-        if(!pendingThumbs.add(key))return;
-        try{
-            loader.execute(()->{
-                Bitmap b=null;
-                try{
-                    if(Build.VERSION.SDK_INT>=29)b=getContentResolver().loadThumbnail(uri,new android.util.Size(384,384),null);
-                    else if(uri.getPath()!=null&&uri.getPath().contains("/video/"))
-                        b=MediaStore.Video.Thumbnails.getThumbnail(getContentResolver(),ContentUris.parseId(uri),MediaStore.Video.Thumbnails.MINI_KIND,null);
-                    else{android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=4;try(java.io.InputStream in=getContentResolver().openInputStream(uri)){b=android.graphics.BitmapFactory.decodeStream(in,null,o);}}
-                }catch(Exception ignored){}finally{pendingThumbs.remove(key);}
-                if(b!=null){cache.put(key,b);Bitmap result=b;main.post(()->{if(key.equals(target.getTag()))target.setImageBitmap(result);if(adapter!=null)adapter.notifyDataSetChanged();});}
-            });
-        }catch(RejectedExecutionException full){pendingThumbs.remove(key);}
+        // A recycled cell gets a new request; Glide cancels the previous request
+        // and only delivers the bitmap to the ImageView bound to this URI.
+        target.setTag(uri.toString());
+        Glide.with(target)
+            .asBitmap()
+            .load(uri)
+            .override(768,768)
+            .centerCrop()
+            .dontAnimate()
+            .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+            .into(target);
     }
     private static class NavState{final boolean albumMode,videoMode;final String filter,bucketId;NavState(boolean a,boolean v,String f,String b){albumMode=a;videoMode=v;filter=f;bucketId=b==null?"":b;} NavState(boolean a,boolean v,String f){this(a,v,f,"");} NavState(boolean a,String f){this(a,false,f,"");}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,location;final long date,size;final int width,height;final boolean isVideo;Photo(Uri u,String n,long d,long s,String f,String b,int w,int h,String loc,boolean video){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;width=w;height=h;location=loc;isVideo=video;}}
