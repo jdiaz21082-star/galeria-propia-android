@@ -11,7 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** Servicio Shizuku. Auditoría de solo lectura limitada a una carpeta DCIM validada. */
+/** Servicio Shizuku. Enumera unidades y audita únicamente una carpeta DCIM validada. */
 public class NomediaUserService extends INomediaService.Stub {
     private static final String[] ROOTS={"/storage","/mnt/media_rw"};
     private static final Set<String> IMAGE=extensions(".jpg .jpeg .png .webp .heic .heif .gif .bmp .tif .tiff .dng .cr2 .cr3 .nef .nrw .arw .srf .sr2 .orf .rw2 .pef .raf .3fr .fff .iiq .jxl .avif .jp2 .j2k .apng .svg");
@@ -19,6 +19,22 @@ public class NomediaUserService extends INomediaService.Stub {
     private final List<String> mediaCache=new ArrayList<>();
     private static Set<String> extensions(String text){Set<String>s=new LinkedHashSet<>();for(String x:text.split(" "))s.add(x);return s;}
 
+    @Override public synchronized String[] getStorageRoots(){
+        LinkedHashSet<String> result=new LinkedHashSet<>();
+        addRoot(result,new File("/storage/emulated/0"));
+        File storage=new File("/storage");File[] entries=storage.listFiles();
+        if(entries!=null)for(File entry:entries){String n=entry.getName();if("emulated".equals(n)||"self".equals(n)||"obb".equals(n))continue;if(entry.isDirectory()&&entry.canRead())addRoot(result,entry);}
+        return result.toArray(new String[0]);
+    }
+    private void addRoot(Set<String> result,File candidate){try{File f=candidate.getCanonicalFile();if(f.isDirectory()&&f.canRead()&&isSharedStoragePath(f.getPath()))result.add(f.getPath());}catch(Exception ignored){}}
+    @Override public synchronized String[] listDirectories(String requested){
+        if(requested==null)return new String[0];
+        try{File dir=new File(requested).getCanonicalFile();if(!isSharedStoragePath(dir.getPath())||!dir.isDirectory()||!dir.canRead())return new String[0];
+            File[] files=dir.listFiles();if(files==null)return new String[0];ArrayList<String> out=new ArrayList<>();
+            for(File f:files)try{if(Files.isSymbolicLink(f.toPath())||!f.isDirectory())continue;String p=f.getCanonicalPath();if(isSharedStoragePath(p)&&p.startsWith(dir.getPath()+File.separator))out.add(p);}catch(Exception ignored){}
+            out.sort(String.CASE_INSENSITIVE_ORDER);return out.toArray(new String[0]);
+        }catch(Exception e){return new String[0];}
+    }
     @Override public synchronized String[] scanDcim(String requested) {
         ArrayList<String> report=new ArrayList<>();
         try{
