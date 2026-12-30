@@ -781,6 +781,20 @@ public class MainActivity extends Activity {
                     ArrayList<String> sequence=new ArrayList<>(end-start);int current=0;
                     for(int n=start;n<end;n++){if(n==selectedIndex)current=n-start;sequence.add(imageList.get(n).uri.toString());}
                     i.putStringArrayListExtra("photo_sequence",sequence);i.putExtra("photo_index",current);
+                    boolean queryable=personFilterId<0&&(filter.isEmpty()||filter.startsWith("bucket:"));
+                    if(queryable){
+                        String bucketKey=p.bucketId==null?"":p.bucketId;
+                        int bucketMarker=bucketKey.indexOf(":bucket:");
+                        if(bucketKey.isEmpty()||bucketKey.contains(":bucket:")||filter.isEmpty()){
+                            i.putExtra("viewer_query_media",true);
+                            if(bucketMarker>0){
+                                i.putExtra("viewer_volume",bucketKey.substring(7,bucketMarker));
+                                i.putExtra("viewer_bucket",bucketKey.substring(bucketMarker+8));
+                            }
+                            i.putExtra("viewer_sort",sort);
+                            i.putExtra("viewer_ascending",ascending);
+                        }
+                    }
                     startActivity(i);
                 }});
             }
