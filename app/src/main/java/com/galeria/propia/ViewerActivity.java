@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.RectF;
@@ -132,6 +133,7 @@ public class ViewerActivity extends Activity {
     private void loadCompleteSequence(){
         final String requestedVolume=getIntent().getStringExtra("viewer_volume");
         final String bucket=getIntent().getStringExtra("viewer_bucket");
+        final String relativePath=getIntent().getStringExtra("viewer_relative_path");
         final String sort=getIntent().getStringExtra("viewer_sort");
         final boolean ascending=getIntent().getBooleanExtra("viewer_ascending",false);
         try{
@@ -145,8 +147,10 @@ public class ViewerActivity extends Activity {
                 for(String volume:volumes){
                     try{
                         Uri collection=Build.VERSION.SDK_INT>=29?MediaStore.Images.Media.getContentUri(volume):MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                        String selection=bucket!=null&&!bucket.isEmpty()?MediaStore.Images.ImageColumns.BUCKET_ID+"=?":null;
-                        String[] args=selection==null?null:new String[]{bucket};
+                        String selection=bucket!=null&&!bucket.isEmpty()
+                            ?MediaStore.Images.ImageColumns.BUCKET_ID+"=?"
+                            :(relativePath!=null&&!relativePath.isEmpty()?MediaStore.MediaColumns.RELATIVE_PATH+"=?":null);
+                        String[] args=selection==null?null:new String[]{bucket!=null&&!bucket.isEmpty()?bucket:relativePath};
                         String order;
                         if("name".equals(sort))order=MediaStore.MediaColumns.DISPLAY_NAME+(ascending?" ASC":" DESC");
                         else if("size".equals(sort))order=MediaStore.MediaColumns.SIZE+(ascending?" ASC":" DESC");
@@ -196,6 +200,32 @@ public class ViewerActivity extends Activity {
     }
 
     private Bitmap decodeOriginal(Uri uri) throws Exception {
+        // Android's ImageDecoder handles modern formats (HEIF/HEIC, AVIF and
+        // camera RAW where supported) that BitmapFactory may fail to decode.
+        if(Build.VERSION.SDK_INT>=28){
+            try{
+                ImageDecoder.Source source=ImageDecoder.createSource(getContentResolver(),uri);
+                return ImageDecoder.decodeBitmap(source,(decoder,info,sourceInfo)->{
+                    int width=info.getSize().getWidth(),height=info.getSize().getHeight();
+                    ActivityManager manager=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
+                    long memoryClass=manager==null?256L:manager.getMemoryClass();
+                    long maxPixels=Math.min(48_000_000L,Math.max(24_000_000L,memoryClass*1024L*1024L/10L));
+                    int sample=1;
+                    while(((long)width/sample)*((long)height/sample)>maxPixels
+                            ||Math.max(width,height)/sample>10000)sample*=2;
+                    decoder.setTargetSampleSize(sample);
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                });
+            }catch(OutOfMemoryError e){throw e;}
+            catch(Exception modernDecoderFailure){
+                // Preserve compatibility with formats handled by the legacy decoder.
+                return decodeWithBitmapFactory(uri);
+            }
+        }
+        return decodeWithBitmapFactory(uri);
+    }
+
+    private Bitmap decodeWithBitmapFactory(Uri uri) throws Exception {
         int orientation=ExifInterface.ORIENTATION_NORMAL;
         try(InputStream exifStream=getContentResolver().openInputStream(uri)){
             if(exifStream!=null)orientation=new ExifInterface(exifStream).getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL);
