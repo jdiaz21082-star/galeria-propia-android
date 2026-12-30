@@ -44,6 +44,12 @@ import java.text.DateFormat;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Locale;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -57,7 +63,10 @@ public class MainActivity extends Activity {
     private final HashSet<String> selectedAlbums=new HashSet<>();
     private final ArrayList<Photo> visiblePhotos=new ArrayList<>();
     private final ArrayDeque<NavState> history=new ArrayDeque<>();
-    private final ExecutorService loader=Executors.newFixedThreadPool(3);
+    private final ThreadPoolExecutor loader=new ThreadPoolExecutor(3,3,0L,TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(128),new ThreadPoolExecutor.AbortPolicy());
+    private final ExecutorService catalogLoader=Executors.newSingleThreadExecutor();
+    private final Set<String> pendingThumbs=ConcurrentHashMap.newKeySet();
     private final Handler main=new Handler(Looper.getMainLooper());
     private SmartOrganizer smartOrganizer;
     private ProgressDialog indexingDialog;
@@ -79,6 +88,7 @@ public class MainActivity extends Activity {
     private String pendingFolderName="";
     private long personFilterId=-1;
     private String personFilterName="";
+    private HashSet<String> activePersonUris=new HashSet<>();
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -93,7 +103,7 @@ public class MainActivity extends Activity {
         });
         if(hasPermission())loadPhotos(); else requestGalleryPermissions();
     }
-    @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();if(smartOrganizer!=null){smartOrganizer.closeModels();smartOrganizer.close();}}
+    @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();catalogLoader.shutdownNow();if(smartOrganizer!=null){smartOrganizer.closeModels();smartOrganizer.close();}}
     private String permission(){return Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_IMAGES:Manifest.permission.READ_EXTERNAL_STORAGE;}
     private boolean hasPermission(){
         if(Build.VERSION.SDK_INT>=34)
@@ -168,7 +178,7 @@ public class MainActivity extends Activity {
         if(this.albumMode!=albumsMode || !this.filter.equals(newFilter)){
             history.push(new NavState(this.albumMode,this.filter));
         }
-        this.albumMode=albumsMode;this.filter=newFilter;personFilterId=-1;personFilterName="";selected.clear();selectedAlbums.clear();
+        this.albumMode=albumsMode;this.filter=newFilter;personFilterId=-1;personFilterName="";activePersonUris.clear();selected.clear();selectedAlbums.clear();
         updateHeader();adapter.notifyDataSetChanged();
     }
     @Override public void onBackPressed(){
@@ -179,7 +189,7 @@ public class MainActivity extends Activity {
             selectedAlbums.clear();adapter.notifyDataSetChanged();updateStatus();return;
         }
         if(personFilterId>=0){
-            personFilterId=-1;personFilterName="";
+            personFilterId=-1;personFilterName="";activePersonUris.clear();
             if(!history.isEmpty()){NavState previous=history.pop();albumMode=previous.albumMode;filter=previous.filter;}
             updateHeader();adapter.notifyDataSetChanged();return;
         }
@@ -203,7 +213,7 @@ public class MainActivity extends Activity {
 
     private void loadPhotos(){
         status.setText("Cargando fotografías…");
-        loader.execute(()->{
+        catalogLoader.execute(()->{
             ArrayList<Photo> found=new ArrayList<>();ArrayList<Album> foundAlbums=new ArrayList<>();
             Uri collection=Build.VERSION.SDK_INT>=29?MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL):MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
             String[] projection={MediaStore.Images.Media._ID,MediaStore.Images.Media.DISPLAY_NAME,MediaStore.Images.Media.DATE_ADDED,MediaStore.Images.Media.DATE_TAKEN,MediaStore.Images.Media.SIZE,MediaStore.Images.Media.BUCKET_DISPLAY_NAME,MediaStore.Images.Media.BUCKET_ID,MediaStore.Images.Media.WIDTH,MediaStore.Images.Media.HEIGHT,MediaStore.Images.Media.LATITUDE,MediaStore.Images.Media.LONGITUDE};
@@ -226,7 +236,7 @@ public class MainActivity extends Activity {
     private HashSet<Uri> photoUris(){HashSet<Uri>s=new HashSet<>();for(Photo p:photos)s.add(p.uri);return s;}
     private void rebuildVisiblePhotos(){
         visiblePhotos.clear();
-        if(!albumMode)for(Photo p:photos)if(personFilterId>=0?smartOrganizer.matchesPerson(p.uri.toString(),personFilterId):(filter.isEmpty()||matches(p)))visiblePhotos.add(p);
+        if(!albumMode)for(Photo p:photos)if(personFilterId>=0?activePersonUris.contains(p.uri.toString()):(filter.isEmpty()||matches(p)))visiblePhotos.add(p);
     }
     private void applySort(){
         Comparator<Photo> comp;
@@ -351,6 +361,7 @@ public class MainActivity extends Activity {
                     history.push(new NavState(albumMode,filter));
                     personFilterId=person.id;
                     personFilterName=person.displayName();
+                    activePersonUris=smartOrganizer.getPersonPhotoUris(person.id);
                     albumMode=false;filter="";
                     updateHeader();adapter.notifyDataSetChanged();
                 }else{
@@ -500,9 +511,17 @@ public class MainActivity extends Activity {
     private void loadThumb(Uri uri,ImageView target){
         String key=uri.toString();target.setTag(key);Bitmap cached=cache.get(key);
         if(cached!=null){target.setImageBitmap(cached);return;}target.setImageDrawable(null);
-        loader.execute(()->{Bitmap b=null;try{if(Build.VERSION.SDK_INT>=29)b=getContentResolver().loadThumbnail(uri,new android.util.Size(160,160),null);else{android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=4;try(java.io.InputStream in=getContentResolver().openInputStream(uri)){b=android.graphics.BitmapFactory.decodeStream(in,null,o);}}}catch(Exception ignored){}
-            if(b!=null){cache.put(key,b);Bitmap result=b;main.post(()->{if(key.equals(target.getTag()))target.setImageBitmap(result);});}
-        });
+        if(!pendingThumbs.add(key))return;
+        try{
+            loader.execute(()->{
+                Bitmap b=null;
+                try{
+                    if(Build.VERSION.SDK_INT>=29)b=getContentResolver().loadThumbnail(uri,new android.util.Size(160,160),null);
+                    else{android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=4;try(java.io.InputStream in=getContentResolver().openInputStream(uri)){b=android.graphics.BitmapFactory.decodeStream(in,null,o);}}
+                }catch(Exception ignored){}finally{pendingThumbs.remove(key);}
+                if(b!=null){cache.put(key,b);Bitmap result=b;main.post(()->{if(key.equals(target.getTag()))target.setImageBitmap(result);});}
+            });
+        }catch(RejectedExecutionException full){pendingThumbs.remove(key);}
     }
     private static class NavState{final boolean albumMode;final String filter;NavState(boolean a,String f){albumMode=a;filter=f;}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,location;final long date,size;final int width,height;Photo(Uri u,String n,long d,long s,String f,String b,int w,int h,String loc){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;width=w;height=h;location=loc;}}
