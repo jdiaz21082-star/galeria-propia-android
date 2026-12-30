@@ -92,6 +92,7 @@ public class MainActivity extends Activity {
     private static final String PREFS="gallery_hidden_folders";
     private static final String VIEW_PREFS="gallery_view_settings";
     private String pendingFolderName="";
+    private String scopedBucketId="";
     private long personFilterId=-1;
     private String personFilterName="";
     private HashSet<String> activePersonUris=new HashSet<>();
@@ -241,7 +242,9 @@ public class MainActivity extends Activity {
         if(this.albumMode!=albumsMode || this.videoMode || !this.filter.equals(newFilter)){
             history.push(new NavState(this.albumMode,this.videoMode,this.filter));
         }
-        this.albumMode=albumsMode;this.videoMode=false;this.filter=newFilter;personFilterId=-1;personFilterName="";activePersonUris.clear();selected.clear();selectedAlbums.clear();albumSelectionMode=false;
+        this.albumMode=albumsMode;this.videoMode=false;this.filter=newFilter;
+        scopedBucketId=newFilter!=null&&newFilter.startsWith("bucket:")?newFilter.substring(7):"";
+        personFilterId=-1;personFilterName="";activePersonUris.clear();selected.clear();selectedAlbums.clear();albumSelectionMode=false;
         updateHeader();adapter.notifyDataSetChanged();
     }
     @Override public void onBackPressed(){
@@ -253,11 +256,11 @@ public class MainActivity extends Activity {
         }
         if(personFilterId>=0){
             personFilterId=-1;personFilterName="";activePersonUris.clear();
-            if(!history.isEmpty()){NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;}
+            if(!history.isEmpty()){NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;scopedBucketId=filter.startsWith("bucket:")?filter.substring(7):"";}
             updateHeader();adapter.notifyDataSetChanged();return;
         }
         if(!history.isEmpty()){
-            NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;
+            NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;scopedBucketId=filter.startsWith("bucket:")?filter.substring(7):"";
             updateHeader();adapter.notifyDataSetChanged();return;
         }
         if(albumMode){super.onBackPressed();return;}
@@ -386,7 +389,12 @@ public class MainActivity extends Activity {
     private HashSet<Uri> photoUris(){HashSet<Uri>s=new HashSet<>();for(Photo p:photos)s.add(p.uri);return s;}
     private void rebuildVisiblePhotos(){
         visiblePhotos.clear();
-        if(!albumMode)for(Photo p:photos){boolean typeMatches=filter.startsWith("bucket:")?true:(personFilterId>=0?!p.isVideo:(videoMode?p.isVideo:!p.isVideo));if(typeMatches&&(personFilterId>=0?activePersonUris.contains(p.uri.toString()):(filter.isEmpty()||matches(p))))visiblePhotos.add(p);}
+        if(!albumMode)for(Photo p:photos){
+            if(!scopedBucketId.isEmpty()&&!scopedBucketId.equals(p.bucketId))continue;
+            boolean typeMatches=filter.startsWith("bucket:")?true:(personFilterId>=0?!p.isVideo:(videoMode?p.isVideo:!p.isVideo));
+            boolean queryMatches=filter.isEmpty()||filter.startsWith("bucket:")||matches(p);
+            if(typeMatches&&(personFilterId>=0?activePersonUris.contains(p.uri.toString()):queryMatches))visiblePhotos.add(p);
+        }
     }
     private void applySort(){
         Comparator<Album> albumComparator=Comparator.comparing(a->a.name==null?"":a.name.toLowerCase(Locale.ROOT));
@@ -438,11 +446,22 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;viewPreferences.edit().putInt("columns",columns).apply();grid.setNumColumns(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
     }
     private void showSearch(){
-        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Ej.: rojo, playa, nombre:foto, carpeta:DCIM, fecha:2026-12-30");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        new AlertDialog.Builder(this).setTitle("Buscar fotografías").setMessage("Puedes buscar por nombre o carpeta. Para buscar por color u objetos, la aplicación analizará localmente las fotos que aún no estén indexadas y mostrará el avance.")
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Ej.: rojo, playa, nombre:foto, fecha:2026-12-30");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        String scope=scopedBucketId.isEmpty()?"La búsqueda abarcará toda la biblioteca.":"La búsqueda se limitará a esta carpeta: "+folderNameForBucket(scopedBucketId)+".";
+        new AlertDialog.Builder(this).setTitle("Buscar fotografías").setMessage(scope+" Para colores u objetos se analizarán únicamente las fotos de este ámbito y se mostrará el avance.")
             .setView(input).setPositiveButton("Buscar",(d,w)->runSearch(input.getText().toString().trim().toLowerCase(Locale.ROOT)))
-            .setNeutralButton("Limpiar",(d,w)->{filter="";albumMode=false;videoMode=false;rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();})
+            .setNeutralButton("Limpiar",(d,w)->{filter=scopedBucketId.isEmpty()?"":"bucket:"+scopedBucketId;albumMode=false;videoMode=false;rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();})
             .setNegativeButton("Cancelar",null).show();
+    }
+    private String folderNameForBucket(String bucketId){
+        for(Album album:albums)if(bucketId.equals(album.id))return album.name;
+        for(Photo photo:photos)if(bucketId.equals(photo.bucketId))return photo.folder;
+        return "carpeta seleccionada";
+    }
+    private ArrayList<Photo> searchCandidates(){
+        ArrayList<Photo> candidates=new ArrayList<>();
+        for(Photo photo:photos)if(!photo.isVideo&&(scopedBucketId.isEmpty()||scopedBucketId.equals(photo.bucketId)))candidates.add(photo);
+        return candidates;
     }
     private boolean needsVisualSearchIndex(String query){
         if(query==null||query.isEmpty())return false;
@@ -457,48 +476,52 @@ public class MainActivity extends Activity {
     private void runSearch(String query){
         if(query==null||query.trim().isEmpty()){Toast.makeText(this,"Escribe algo para buscar.",Toast.LENGTH_SHORT).show();return;}
         searchCancelled=false;
+        ArrayList<Photo> candidates=searchCandidates();
+        if(candidates.isEmpty()){
+            filter=query;albumMode=false;videoMode=false;rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
+            Toast.makeText(this,"Esta carpeta no contiene fotografías para buscar.",Toast.LENGTH_LONG).show();return;
+        }
         if(!needsVisualSearchIndex(query)){
-            status.setText("Buscando…");
+            status.setText("Buscando en "+candidates.size()+" fotografías…");
             filter=query;albumMode=false;videoMode=false;personFilterId=-1;personFilterName="";activePersonUris.clear();
             rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
-            Toast.makeText(this,visiblePhotos.size()+" resultados encontrados.",Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,visiblePhotos.size()+" resultados en "+(scopedBucketId.isEmpty()?"la biblioteca":folderNameForBucket(scopedBucketId))+".",Toast.LENGTH_LONG).show();
             return;
         }
-        indexingTotal=lastImageCount;indexingDone=0;
+        indexingTotal=candidates.size();indexingDone=0;
         indexingDialog=new ProgressDialog(this);indexingDialog.setTitle("Buscando fotografías");
-        indexingDialog.setMessage("Preparando análisis local…");indexingDialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        indexingDialog.setMessage("Preparando análisis local de "+indexingTotal+" fotografías…");indexingDialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
         indexingDialog.setMax(Math.max(1,indexingTotal));indexingDialog.setProgress(0);indexingDialog.setCancelable(true);
         indexingDialog.setButton(ProgressDialog.BUTTON_NEGATIVE,"Cancelar",(dialog,which)->{searchCancelled=true;});
         indexingDialog.setOnCancelListener(dialog->{searchCancelled=true;indexingDialog=null;status.setText("Búsqueda cancelada.");});
         indexingDialog.show();
-        analyzeForSearch(0,query);
+        analyzeForSearch(candidates,0,query);
     }
     private boolean searchCancelled=false;
-    private void analyzeForSearch(int index,String query){
+    private void analyzeForSearch(ArrayList<Photo> candidates,int index,String query){
         if(searchCancelled||isFinishing()){
             if(indexingDialog!=null){indexingDialog.dismiss();indexingDialog=null;}
             return;
         }
-        if(index>=photos.size()){
+        if(index>=candidates.size()){
             if(indexingDialog!=null){indexingDialog.dismiss();indexingDialog=null;}
             filter=query;albumMode=false;videoMode=false;personFilterId=-1;personFilterName="";activePersonUris.clear();
             rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
-            Toast.makeText(this,visiblePhotos.size()+" resultados encontrados.",Toast.LENGTH_LONG).show();
+            Toast.makeText(this,visiblePhotos.size()+" resultados en "+(scopedBucketId.isEmpty()?"la biblioteca":folderNameForBucket(scopedBucketId))+".",Toast.LENGTH_LONG).show();
             return;
         }
-        Photo p=photos.get(index);
-        if(p.isVideo){main.post(()->analyzeForSearch(index+1,query));return;}
+        Photo p=candidates.get(index);
         indexingDone++;
         if(indexingDialog!=null&&indexingDialog.isShowing()){
             indexingDialog.setProgress(indexingDone);
-            indexingDialog.setMessage("Analizando y buscando: "+indexingDone+" de "+indexingTotal+" fotografías");
+            indexingDialog.setMessage("Analizando "+(scopedBucketId.isEmpty()?"biblioteca":folderNameForBucket(scopedBucketId))+": "+indexingDone+" de "+indexingTotal+" fotografías");
         }
         boolean indexed=false;
         try{indexed=smartOrganizer.isIndexed(p.uri.toString());}catch(Exception ignored){}
-        if(indexed){main.post(()->analyzeForSearch(index+1,query));return;}
+        if(indexed){main.post(()->analyzeForSearch(candidates,index+1,query));return;}
         try{
-            smartOrganizer.analyze(p.uri,(ok,message)->main.post(()->analyzeForSearch(index+1,query)));
-        }catch(Exception e){main.post(()->analyzeForSearch(index+1,query));}
+            smartOrganizer.analyze(p.uri,(ok,message)->main.post(()->analyzeForSearch(candidates,index+1,query)));
+        }catch(Exception e){main.post(()->analyzeForSearch(candidates,index+1,query));}
     }
     private void chooseFolderToHide(){
         new AlertDialog.Builder(this).setTitle("Ocultar carpeta")
