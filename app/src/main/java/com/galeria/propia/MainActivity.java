@@ -469,8 +469,8 @@ public class MainActivity extends Activity {
     private void rebuildVisiblePhotos(){
         visiblePhotos.clear();
         if(albumMode)return;
+        Album selectedAlbum=null;
         if(!scopedBucketId.isEmpty()){
-            Album selectedAlbum=null;
             for(Album a:albums)if(scopedBucketId.equals(a.id)){selectedAlbum=a;break;}
             for(Photo p:photos)if(scopedBucketId.equals(p.bucketId))visiblePhotos.add(p);
             // Repair partial/missing BUCKET_ID matches with the exact relative path.
