@@ -552,16 +552,20 @@ public class MainActivity extends Activity {
     private boolean isImageExtension(String ext){return java.util.Arrays.asList("jpg","jpeg","png","webp","gif","bmp","heic","heif","avif","tif","tiff","dng","raw","arw","cr2","cr3","nef","nrw","orf","rw2","pef","srw","jxl").contains(ext);}
 
     private void showLibraryDiagnostics(){
+        int directFiles=0,providerUris=0;
+        for(Photo photo:photos){if("file".equalsIgnoreCase(photo.uri.getScheme()))directFiles++;else providerUris++;}
         String message="Fotografías encontradas: "+lastImageCount
             +"\nVideos encontrados: "+lastVideoCount
             +"\nCarpetas: "+albums.size()
             +"\nUnidades consultadas: "+volumeSummary
-            +"\n\nPermiso de fotos: "+(Build.VERSION.SDK_INT<33?"Incluido en almacenamiento":(checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED?"Completo":"No concedido"))
-            +"\nPermiso de videos: "+(Build.VERSION.SDK_INT<33?"Incluido en almacenamiento":(checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED?"Completo":"No concedido"))
-            +"\nAcceso completo: "+(hasFullMediaAccess()?"Sí":"No / parcial")
-            +"\n\nErrores al leer fotos: "+(imageQueryErrors.isEmpty()?"Ninguno":imageQueryErrors)
-            +"\n\nErrores al leer videos: "+(videoQueryErrors.isEmpty()?"Ninguno":videoQueryErrors)
-            +"\n\nNota: Android excluye de MediaStore los archivos dentro de carpetas .nomedia y los que aún no han sido indexados.";
+            +"\n\nPermiso de fotos: "+(Build.VERSION.SDK_INT<33?"Incluido en almacenamiento":(checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED?"Concedido":"No concedido"))
+            +"\nPermiso de videos: "+(Build.VERSION.SDK_INT<33?"Incluido en almacenamiento":(checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED?"Concedido":"No concedido"))
+            +"\nPermiso especial «Administrar todos los archivos»: "+(hasAllFilesAccess()?"ACTIVO":"NO ACTIVO")
+            +"\nArchivos con ruta local directa: "+directFiles
+            +"\nArchivos abiertos mediante MediaStore: "+providerUris
+            +"\n\nErrores al consultar fotos: "+(imageQueryErrors.isEmpty()?"Ninguno":imageQueryErrors)
+            +"\n\nErrores al consultar videos: "+(videoQueryErrors.isEmpty()?"Ninguno":videoQueryErrors)
+            +"\n\nEl escaneo directo de carpetas solo se ejecuta cuando el permiso especial está ACTIVO.";
         new AlertDialog.Builder(this).setTitle("Diagnóstico de biblioteca").setMessage(message)
             .setPositiveButton("Actualizar biblioteca",(d,w)->loadPhotos()).setNegativeButton("Cerrar",null).show();
     }
