@@ -206,6 +206,7 @@ public class ViewerActivity extends Activity {
             imageLoader.execute(()->{
                 Bitmap bitmap=null;String error=null;
                 try{bitmap=decodeOriginal(uri);}
+                catch(OutOfMemoryError e){error="Memoria insuficiente para abrir esta fotografía. Intenta reducir el zoom o cerrar otras aplicaciones.";}
                 catch(Exception e){error=e.getClass().getSimpleName()+": "+(e.getMessage()==null?"No se pudo leer el archivo.":e.getMessage());}
                 final Bitmap result=bitmap;final String failure=error;
                 main.post(()->{
