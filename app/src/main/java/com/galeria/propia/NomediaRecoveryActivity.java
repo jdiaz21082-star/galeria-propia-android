@@ -3,6 +3,10 @@ package com.galeria.propia;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.ComponentName;
+import android.content.ServiceConnection;
+import android.os.IBinder;
+import android.os.RemoteException;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.MediaScannerConnection;
@@ -16,8 +20,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -40,10 +42,24 @@ public class NomediaRecoveryActivity extends Activity {
     private TextView status;
     private Button scanButton, deleteButton;
     private boolean scanning = false;
+    private INomediaService remote;
+    private boolean serviceBound = false;
+    private Shizuku.UserServiceArgs serviceArgs;
+    private final ServiceConnection serviceConnection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            remote = INomediaService.Stub.asInterface(binder);
+            serviceBound = true;
+            runOnUiThread(() -> { setStatus("Servicio avanzado conectado. Preparando análisis…"); startScan(); });
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            remote = null; serviceBound = false;
+            runOnUiThread(() -> setStatus("Se perdió la conexión con el servicio Shizuku."));
+        }
+    };
 
     private final Shizuku.OnRequestPermissionResultListener permissionListener = (requestCode, grantResult) -> {
         if (requestCode == REQUEST_SHIZUKU) {
-            if (grantResult == PackageManager.PERMISSION_GRANTED) startScan();
+            if (grantResult == PackageManager.PERMISSION_GRANTED) connectUserService();
             else setStatus("No se concedió permiso de Shizuku. No se realizó ningún cambio.");
         }
     };
@@ -69,6 +85,9 @@ public class NomediaRecoveryActivity extends Activity {
         Shizuku.removeBinderReceivedListener(binderReceivedListener);
         Shizuku.removeBinderDeadListener(binderDeadListener);
         worker.shutdownNow();
+        if (serviceBound && serviceArgs != null) {
+            try { Shizuku.unbindUserService(serviceArgs, serviceConnection, true); } catch (Exception ignored) { }
+        }
         super.onDestroy();
     }
 
@@ -144,7 +163,20 @@ public class NomediaRecoveryActivity extends Activity {
             }
             return;
         }
-        startScan();
+        connectUserService();
+    }
+
+    private void connectUserService() {
+        if (remote != null) { startScan(); return; }
+        if (serviceBound) return;
+        try {
+            serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(this, NomediaUserService.class))
+                    .tag("galeria-propia-nomedia").version(1).daemon(false).processNameSuffix("nomedia");
+            Shizuku.bindUserService(serviceArgs, serviceConnection);
+            setStatus("Conectando el servicio seguro de análisis…");
+        } catch (Exception e) {
+            setStatus("No se pudo iniciar el servicio Shizuku: " + e.getMessage());
+        }
     }
 
     private void startScan() {
@@ -154,21 +186,11 @@ public class NomediaRecoveryActivity extends Activity {
         setStatus("Buscando .nomedia en almacenamiento interno y unidades externas accesibles…");
         worker.execute(() -> {
             try {
-                // Solo se inspeccionan ubicaciones de almacenamiento compartido. No se entra en /data.
-                String script = "for r in /storage /mnt/media_rw; do " +
-                        "[ -d \"$r\" ] && find \"$r\" -type f -name .nomedia -print 2>/dev/null; " +
-                        "done | sort -u";
-                Process process = Shizuku.newProcess(new String[]{"sh", "-c", script}, null, null);
-                LinkedHashSet<String> found = new LinkedHashSet<>();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        String path = line.trim();
-                        if (path.endsWith("/.nomedia") && path.startsWith("/")) found.add(path);
-                    }
-                }
-                int exit = process.waitFor();
-                ArrayList<String> result = new ArrayList<>(found);
+                INomediaService api = remote;
+                if (api == null) throw new IllegalStateException("El servicio Shizuku no está conectado");
+                String[] found = api.findNomedia();
+                ArrayList<String> result = new ArrayList<>();
+                if (found != null) java.util.Collections.addAll(result, found);
                 runOnUiThread(() -> {
                     candidates.clear();
                     candidates.addAll(result);
@@ -240,23 +262,14 @@ public class NomediaRecoveryActivity extends Activity {
         worker.execute(() -> {
             ArrayList<String> removed = new ArrayList<>();
             ArrayList<String> failed = new ArrayList<>();
-            for (String path : selected) {
-                try {
-                    // Ruta como argumento independiente: no se interpreta como código de shell.
-                    Process p = Shizuku.newProcess(new String[]{"rm", "--", path}, null, null);
-                    while (p.getInputStream().read() != -1) { /* drenar salida */ }
-                    int code = p.waitFor();
-                    if (code == 0) removed.add(path); else failed.add(path);
-                } catch (Exception e) {
-                    failed.add(path);
-                }
-            }
-            if (removed.isEmpty()) {
-                runOnUiThread(() -> {
-                    setBusy(false);
-                    setStatus("No se pudo eliminar ningún archivo. Revisa el acceso de Shizuku.");
-                });
-                return;
+            try {
+                INomediaService api = remote;
+                if (api == null) throw new IllegalStateException("El servicio Shizuku no está conectado");
+                String[] removedPaths = api.deleteNomedia(selected.toArray(new String[0]));
+                if (removedPaths != null) java.util.Collections.addAll(removed, removedPaths);
+                for (String path : selected) if (!removed.contains(path)) failed.add(path);
+            } catch (Exception e) {
+                failed.addAll(selected);
             }
             ArrayList<String> folders = new ArrayList<>();
             for (String path : removed) {
@@ -264,21 +277,20 @@ public class NomediaRecoveryActivity extends Activity {
                 if (slash > 0) folders.add(path.substring(0, slash));
             }
             LinkedHashSet<String> media = new LinkedHashSet<>();
-            for (String folder : folders) {
-                try {
-                    String[] cmd = new String[]{"find", folder, "-type", "f", "(", "-iname", "*.jpg", "-o", "-iname", "*.jpeg",
-                            "-o", "-iname", "*.png", "-o", "-iname", "*.webp", "-o", "-iname", "*.heic", "-o", "-iname", "*.gif",
-                            "-o", "-iname", "*.dng", "-o", "-iname", "*.bmp", "-o", "-iname", "*.tif", "-o", "-iname", "*.tiff",
-                            "-o", "-iname", "*.mp4", "-o", "-iname", "*.mov", "-o", "-iname", "*.mkv", "-o", "-iname", "*.3gp",
-                            "-o", "-iname", "*.webm", "-o", "-iname", "*.m4v", ")", "-print"};
-                    Process p = Shizuku.newProcess(cmd, null, null);
-                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-                        String line;
-                        while ((line = reader.readLine()) != null) if (!line.trim().isEmpty()) media.add(line.trim());
+            try {
+                INomediaService api = remote;
+                if (api != null) {
+                    String[] dirs = folders.toArray(new String[0]);
+                    int offset = 0;
+                    while (true) {
+                        String[] page = api.findMediaFiles(dirs, offset, 200);
+                        if (page == null || page.length == 0) break;
+                        java.util.Collections.addAll(media, page);
+                        offset += page.length;
+                        if (page.length < 200) break;
                     }
-                    p.waitFor();
-                } catch (Exception ignored) { }
-            }
+                }
+            } catch (Exception ignored) { }
             ArrayList<String> mediaPaths = new ArrayList<>(media);
             runOnUiThread(() -> {
                 setStatus("Se eliminaron " + removed.size() + " .nomedia. Solicitando reindexación de " + mediaPaths.size() + " archivos multimedia…");
