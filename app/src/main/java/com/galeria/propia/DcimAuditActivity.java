@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.media.MediaScannerConnection;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -13,15 +14,18 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import rikka.shizuku.Shizuku;
 
 /** Selector de DCIM mediante Shizuku: no depende del selector SAF de Xiaomi. */
 public class DcimAuditActivity extends Activity {
     private static final int REQUEST_SHIZUKU=8102;
     private TextView status, report;
-    private Button choose, scan;
+    private Button choose, scan, index;
     private INomediaService remote;
-    private boolean bound=false, scanning=false, pickerOpen=false;
+    private boolean bound=false, scanning=false, pickerOpen=false, auditComplete=false;
     private String dcimPath;
     private Shizuku.UserServiceArgs serviceArgs;
     private final ServiceConnection connection=new ServiceConnection(){
@@ -29,13 +33,13 @@ public class DcimAuditActivity extends Activity {
             remote=INomediaService.Stub.asInterface(b);bound=true;
             runOnUiThread(()->{status.setText("Shizuku conectado. Ya puedes seleccionar DCIM.");choose.setEnabled(true);showStorageRoots();});
         }
-        @Override public void onServiceDisconnected(ComponentName n){remote=null;bound=false;runOnUiThread(()->{status.setText("Se perdió la conexión con Shizuku.");choose.setEnabled(false);scan.setEnabled(false);});}
+        @Override public void onServiceDisconnected(ComponentName n){remote=null;bound=false;runOnUiThread(()->{status.setText("Se perdió la conexión con Shizuku.");choose.setEnabled(false);scan.setEnabled(false);index.setEnabled(false);});}
     };
     private final Shizuku.OnRequestPermissionResultListener permissionListener=(code,result)->{
         if(code==REQUEST_SHIZUKU){if(result==PackageManager.PERMISSION_GRANTED)connectService();else runOnUiThread(()->status.setText("No se concedió permiso de Shizuku."));}
     };
     private final Shizuku.OnBinderReceivedListener binderListener=()->runOnUiThread(this::connectOrRequest);
-    private final Shizuku.OnBinderDeadListener deadListener=()->runOnUiThread(()->{remote=null;bound=false;status.setText("Shizuku se desconectó.");choose.setEnabled(false);scan.setEnabled(false);});
+    private final Shizuku.OnBinderDeadListener deadListener=()->runOnUiThread(()->{remote=null;bound=false;status.setText("Shizuku se desconectó.");choose.setEnabled(false);scan.setEnabled(false);index.setEnabled(false);});
 
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);getWindow().setStatusBarColor(Color.BLACK);getWindow().setNavigationBarColor(Color.BLACK);
@@ -45,6 +49,7 @@ public class DcimAuditActivity extends Activity {
         status=new TextView(this);status.setTextColor(0xff80cbc4);status.setTextSize(14);root.addView(status);
         choose=new Button(this);choose.setText("Seleccionar carpeta DCIM");choose.setEnabled(false);choose.setOnClickListener(v->showStorageRoots());root.addView(choose);
         scan=new Button(this);scan.setText("Analizar DCIM");scan.setEnabled(false);scan.setOnClickListener(v->startScan());root.addView(scan);
+        index=new Button(this);index.setText("Reconstruir índice multimedia de DCIM");index.setEnabled(false);index.setOnClickListener(v->startIndexing());root.addView(index);
         ScrollView scroll=new ScrollView(this);report=new TextView(this);report.setTextColor(Color.WHITE);report.setTextSize(14);report.setTextIsSelectable(true);report.setPadding(0,14,0,20);scroll.addView(report);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         Shizuku.addRequestPermissionResultListener(permissionListener);Shizuku.addBinderReceivedListenerSticky(binderListener);Shizuku.addBinderDeadListener(deadListener);
@@ -104,7 +109,59 @@ public class DcimAuditActivity extends Activity {
         new Thread(()->{try{
             String[] result=remote.scanDcim(path);StringBuilder out=new StringBuilder("RESULTADO DEL ANÁLISIS\n\nCarpeta: ").append(path).append("\n");
             for(String line:result)out.append(line).append("\n");
-            runOnUiThread(()->{report.setText(out.toString());status.setText("Análisis terminado. No se modificó ningún archivo.");scanning=false;scan.setEnabled(true);choose.setEnabled(true);});
-        }catch(Exception e){runOnUiThread(()->{status.setText("No se pudo completar el análisis: "+e.getClass().getSimpleName()+" · "+e.getMessage());scanning=false;scan.setEnabled(true);choose.setEnabled(true);});}},"dcim-audit").start();
+            runOnUiThread(()->{report.setText(out.toString());status.setText("Análisis terminado. No se modificó ningún archivo.");scanning=false;auditComplete=true;scan.setEnabled(true);choose.setEnabled(true);index.setEnabled(true);});
+        }catch(Exception e){runOnUiThread(()->{status.setText("No se pudo completar el análisis: "+e.getClass().getSimpleName()+" · "+e.getMessage());scanning=false;scan.setEnabled(true);choose.setEnabled(true);index.setEnabled(false);});}},"dcim-audit").start();
     }
+
+    /**
+     * Solicita a Android que vuelva a examinar los medios físicos de DCIM.
+     * Solo actualiza el índice multimedia del sistema; no renombra, mueve ni borra archivos.
+     */
+    private void startIndexing(){
+        if(scanning||remote==null||dcimPath==null||!auditComplete)return;
+        scanning=true;index.setEnabled(false);scan.setEnabled(false);choose.setEnabled(false);
+        status.setText("Preparando reconstrucción del índice de DCIM…");
+        report.append("\n\nRECONSTRUCCIÓN DEL ÍNDICE\nSe solicitará a Android que indexe los archivos multimedia reconocidos. Los originales no se modificarán.\n");
+        new Thread(()->{
+            int processed=0,failed=0;String error=null;
+            try{
+                final String[] folders={dcimPath};
+                int offset=0;
+                while(true){
+                    String[] batch=remote.findMediaFiles(folders,offset,100);
+                    if(batch==null||batch.length==0)break;
+                    CountDownLatch latch=new CountDownLatch(batch.length);
+                    AtomicInteger errors=new AtomicInteger();
+                    MediaScannerConnection.scanFile(this,batch,null,(path,uri)->{
+                        if(uri==null)errors.incrementAndGet();
+                        latch.countDown();
+                    });
+                    boolean completed=latch.await(120,TimeUnit.SECONDS);
+                    processed+=batch.length;failed+=errors.get();
+                    final int done=processed,bad=failed;
+                    runOnUiThread(()->status.setText("Indexando DCIM… "+done+" archivos procesados · "+bad+" sin confirmar"));
+                    if(!completed)throw new IllegalStateException("Android no confirmó todos los archivos del lote.");
+                    offset+=batch.length;
+                    if(batch.length<100)break;
+                }
+            }catch(Exception e){error=e.getClass().getSimpleName()+" · "+e.getMessage();}
+            final int done=processed,bad=failed;final String problem=error;
+            runOnUiThread(()->{
+                scanning=false;scan.setEnabled(true);choose.setEnabled(true);
+                if(problem==null){
+                    status.setText("Reconstrucción terminada. "+done+" archivos enviados al indexador de Android.");
+                    report.append("\nArchivos enviados al indexador: "+done+"\nArchivos sin URI confirmada: "+bad+"\nNo se modificaron los originales.");
+                    new AlertDialog.Builder(this).setTitle("Índice multimedia actualizado")
+                        .setMessage("Android recibió "+done+" archivos para indexación. Sin confirmación individual: "+bad+".\n\nVuelve a la galería para comprobar cuántas fotografías aparecen ahora.")
+                        .setPositiveButton("Volver a la galería",(d,w)->{setResult(RESULT_OK);finish();})
+                        .setNegativeButton("Seguir aquí",null).show();
+                }else{
+                    status.setText("La reconstrucción se detuvo: "+problem);
+                    report.append("\nReconstrucción incompleta. Procesados: "+done+" · Sin confirmar: "+bad+"\nMotivo: "+problem);
+                    index.setEnabled(auditComplete);
+                }
+            });
+        },"dcim-media-index").start();
+    }
+
 }

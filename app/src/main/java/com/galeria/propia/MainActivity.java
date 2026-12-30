@@ -276,6 +276,11 @@ public class MainActivity extends Activity {
         else status.setText(visiblePhotos.size()+" elementos"+(videoMode?" · videos":" · fotografías")+(selected.isEmpty()?"":" · "+selected.size()+" seleccionados"));
     }
 
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==44&&resultCode==RESULT_OK)loadPhotos();
+    }
+
     private void loadPhotos(){
         status.setText("Leyendo fotografías y videos de todas las unidades…");
         catalogLoader.execute(()->{
@@ -398,7 +403,7 @@ public class MainActivity extends Activity {
         String[] items={"Fotografías","Videos","Álbumes","Buscar","Organizador inteligente: analizar fotos","Personas","Estado del organizador","Diagnóstico de biblioteca","Auditar carpeta DCIM (Shizuku)","Recuperación avanzada (Shizuku)","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
         for(int i=0;i<items.length;i++)pm.getMenu().add(0,i,i,items[i]);
         pm.setOnMenuItemClickListener(item->{switch(item.getItemId()){
-            case 0:setMode(false);return true;case 1:setVideoMode();return true;case 2:setMode(true);return true;case 3:showSearch();return true;case 4:startSmartIndex();return true;case 5:showPeople();return true;case 6:showIndexStatus();return true;case 7:showLibraryDiagnostics();return true;case 8:startActivity(new Intent(this,DcimAuditActivity.class));return true;case 9:startActivityForResult(new Intent(this,NomediaRecoveryActivity.class),43);return true;case 10:showSort(anchor);return true;case 11:chooseColumns();return true;case 12:loadPhotos();return true;case 13:about();return true;}return false;});
+            case 0:setMode(false);return true;case 1:setVideoMode();return true;case 2:setMode(true);return true;case 3:showSearch();return true;case 4:startSmartIndex();return true;case 5:showPeople();return true;case 6:showIndexStatus();return true;case 7:showLibraryDiagnostics();return true;case 8:startActivityForResult(new Intent(this,DcimAuditActivity.class),44);return true;case 9:startActivityForResult(new Intent(this,NomediaRecoveryActivity.class),43);return true;case 10:showSort(anchor);return true;case 11:chooseColumns();return true;case 12:loadPhotos();return true;case 13:about();return true;}return false;});
         pm.show();
     }
     private void showOptions(View anchor){
