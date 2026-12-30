@@ -80,14 +80,16 @@ public class MainActivity extends Activity {
     private boolean videoMode=false;
     private int lastImageCount=0,lastVideoCount=0,lastPermissionMask=0;
     private String volumeSummary="Sin consultar",imageQueryErrors="",videoQueryErrors="";
-    private boolean albumMode=false,searchMode=false,albumSelectionMode=false,limitedNoticeShown=false,lastFullAccess=false;
+    private boolean albumMode=true,searchMode=false,albumSelectionMode=false,limitedNoticeShown=false,lastFullAccess=false;
     private String filter="",sort="date";
     private boolean ascending=false;
     private int columns=3;
+    private SharedPreferences viewPreferences;
     private ScaleGestureDetector scaleDetector;
     private static final int REQUEST=41;
     private static final int HIDE_FOLDER_REQUEST=42;
     private static final String PREFS="gallery_hidden_folders";
+    private static final String VIEW_PREFS="gallery_view_settings";
     private String pendingFolderName="";
     private long personFilterId=-1;
     private String personFilterName="";
@@ -96,13 +98,19 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         smartOrganizer=new SmartOrganizer(this);
+        viewPreferences=getSharedPreferences(VIEW_PREFS,MODE_PRIVATE);
+        sort=viewPreferences.getString("sort","date");
+        ascending=viewPreferences.getBoolean("ascending",false);
+        columns=Math.max(2,Math.min(7,viewPreferences.getInt("columns",3)));
         getWindow().setStatusBarColor(BLACK); getWindow().setNavigationBarColor(BLACK);
         buildUi();
         lastFullAccess=hasFullMediaAccess();lastPermissionMask=mediaPermissionMask();
         scaleDetector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             @Override public boolean onScale(ScaleGestureDetector d){
                 int next=columns+(d.getScaleFactor()<1?1:-1);
-                columns=Math.max(2,Math.min(7,next)); grid.setNumColumns(columns); adapter.notifyDataSetChanged(); return true;
+                columns=Math.max(2,Math.min(7,next));
+                viewPreferences.edit().putInt("columns",columns).apply();
+                grid.setNumColumns(columns); adapter.notifyDataSetChanged(); return true;
             }
         });
         if(hasPermission()){loadPhotos();showLimitedAccessNotice();} else requestGalleryPermissions();
@@ -175,7 +183,7 @@ public class MainActivity extends Activity {
         LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(16,8,12,8);
         TextView menu=text("☰",27,WHITE);bar.addView(menu,new LinearLayout.LayoutParams(48,52));
         menu.setOnClickListener(v->showMainMenu(menu));
-        title=text("Galería",23,WHITE);bar.addView(title,new LinearLayout.LayoutParams(0,52,1));
+        title=text("Carpetas",23,WHITE);bar.addView(title,new LinearLayout.LayoutParams(0,52,1));
         TextView search=text("⌕",30,WHITE);
         LinearLayout.LayoutParams searchLp=new LinearLayout.LayoutParams(50,52);
         searchLp.rightMargin=12;
@@ -188,16 +196,6 @@ public class MainActivity extends Activity {
         more.setGravity(Gravity.CENTER);
         more.setOnClickListener(v->showOptions(more));
         root.addView(bar);
-        LinearLayout tabs=new LinearLayout(this);tabs.setPadding(12,0,12,0);
-        photosTab=text("FOTOGRAFÍAS",16,WHITE);photosTab.setGravity(Gravity.CENTER);photosTab.setPadding(12,12,12,12);
-        albumsTab=text("ÁLBUMES",16,WHITE);albumsTab.setGravity(Gravity.CENTER);albumsTab.setPadding(12,12,12,12);
-        videosTab=text("VÍDEOS",15,WHITE);videosTab.setGravity(Gravity.CENTER);videosTab.setPadding(4,12,4,12);
-        tabs.addView(photosTab,new LinearLayout.LayoutParams(0,56,1));
-        tabs.addView(videosTab,new LinearLayout.LayoutParams(0,56,1));
-        tabs.addView(albumsTab,new LinearLayout.LayoutParams(0,56,1));
-        photosTab.setOnClickListener(v->setMode(false));
-        videosTab.setOnClickListener(v->setVideoMode());
-        albumsTab.setOnClickListener(v->setMode(true));root.addView(tabs);
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);
         status.setOnClickListener(v->{if(!hasFullMediaAccess()){limitedNoticeShown=false;showLimitedAccessNotice();}});
@@ -256,18 +254,14 @@ public class MainActivity extends Activity {
             NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;
             updateHeader();adapter.notifyDataSetChanged();return;
         }
-        if(albumMode){albumMode=false;filter="";updateHeader();adapter.notifyDataSetChanged();return;}
+        if(albumMode){super.onBackPressed();return;}
         if(videoMode){videoMode=false;updateHeader();adapter.notifyDataSetChanged();return;}
         if(!filter.isEmpty()){filter="";updateHeader();adapter.notifyDataSetChanged();return;}
         super.onBackPressed();
     }
     private void updateHeader(){
         rebuildVisiblePhotos();
-        title.setText(personFilterId>=0?personFilterName:(albumMode?"Álbumes":(videoMode?"Vídeos":"Galería")));
-        photosTab.setTextColor(WHITE);videosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);
-        photosTab.setBackgroundColor(!albumMode&&!videoMode?0xff245b56:BLACK);
-        videosTab.setBackgroundColor(videoMode?0xff245b56:BLACK);
-        albumsTab.setBackgroundColor(albumMode?0xff245b56:BLACK);
+        title.setText(personFilterId>=0?personFilterName:(albumMode?"Carpetas":(videoMode?"Vídeos":"Fotografías")));
         updateStatus();
     }
     private void updateStatus(){
@@ -305,6 +299,7 @@ public class MainActivity extends Activity {
             final String imgErr=imageErrors.toString(),vidErr=videoErrors.toString();
             main.post(()->{
                 photos.clear();photos.addAll(found);albums.clear();albums.addAll(foundAlbums);
+                applySort();
                 lastImageCount=images;lastVideoCount=videos;volumeSummary=volumesText;
                 imageQueryErrors=imgErr;videoQueryErrors=vidErr;
                 selected.retainAll(photoUris());applySort();rebuildVisiblePhotos();updateStatus();adapter.notifyDataSetChanged();
@@ -387,6 +382,9 @@ public class MainActivity extends Activity {
         if(!albumMode)for(Photo p:photos){boolean typeMatches=filter.startsWith("bucket:")?true:(personFilterId>=0?!p.isVideo:(videoMode?p.isVideo:!p.isVideo));if(typeMatches&&(personFilterId>=0?activePersonUris.contains(p.uri.toString()):(filter.isEmpty()||matches(p))))visiblePhotos.add(p);}
     }
     private void applySort(){
+        Comparator<Album> albumComparator=Comparator.comparing(a->a.name==null?"":a.name.toLowerCase(Locale.ROOT));
+        if("name".equals(sort))Collections.sort(albums,albumComparator);
+        else if("size".equals(sort))Collections.sort(albums,(a,b)->Integer.compare(b.count,a.count));
         Comparator<Photo> comp;
         if("name".equals(sort))comp=Comparator.comparing(p->p.name==null?"":p.name.toLowerCase(Locale.ROOT));
         else if("size".equals(sort))comp=Comparator.comparingLong(p->p.size);
@@ -421,12 +419,16 @@ public class MainActivity extends Activity {
         pm.show();
     }
     private void showSort(View anchor){
-        String[] options={"Fecha (más recientes primero)","Fecha (más antiguas primero)","Nombre (A–Z)","Tamaño"};
-        new AlertDialog.Builder(this).setTitle("Ordenar fotografías").setItems(options,(d,w)->{if(w<2){sort="date";ascending=w==1;}else if(w==2){sort="name";ascending=true;}else{sort="size";ascending=false;}applySort();adapter.notifyDataSetChanged();}).show();
+        String[] options={"Fecha (más recientes primero)","Fecha (más antiguas primero)","Nombre (A–Z)","Tamaño / cantidad"};
+        new AlertDialog.Builder(this).setTitle(albumMode?"Ordenar carpetas":"Ordenar fotografías").setItems(options,(d,w)->{
+            if(w<2){sort="date";ascending=w==1;}else if(w==2){sort="name";ascending=true;}else{sort="size";ascending=false;}
+            viewPreferences.edit().putString("sort",sort).putBoolean("ascending",ascending).apply();
+            applySort();adapter.notifyDataSetChanged();updateStatus();
+        }).show();
     }
     private void chooseColumns(){
         String[] opts={"2 columnas","3 columnas","4 columnas","5 columnas","6 columnas","7 columnas"};
-        new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;grid.setNumColumns(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
+        new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;viewPreferences.edit().putInt("columns",columns).apply();grid.setNumColumns(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
     }
     private void showSearch(){
         EditText input=new EditText(this);input.setSingleLine(true);input.setHint("nombre:foto fecha:AAAA-MM-DD contenido:perro color:azul");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
@@ -663,9 +665,17 @@ public class MainActivity extends Activity {
                 cell.setOnClickListener(v->{if(!selected.isEmpty()){if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();}else if(p.isVideo){
                     Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(uri,"video/*");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     try{startActivity(Intent.createChooser(i,"Reproducir video"));}catch(Exception e){Toast.makeText(MainActivity.this,"No se encontró un reproductor compatible.",Toast.LENGTH_SHORT).show();}
-                }else{Intent i=new Intent(MainActivity.this,ViewerActivity.class);i.setData(uri);startActivity(i);}});
+                }else{
+                    Intent i=new Intent(MainActivity.this,ViewerActivity.class);i.setData(uri);
+                    ArrayList<String> sequence=new ArrayList<>();int current=0;
+                    for(int index=0;index<visiblePhotos.size();index++){Photo item=visiblePhotos.get(index);if(!item.isVideo){if(item.uri.equals(uri))current=sequence.size();sequence.add(item.uri.toString());}}
+                    i.putStringArrayListExtra("photo_sequence",sequence);i.putExtra("photo_index",current);
+                    startActivity(i);
+                }});
             }
-            int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);cell.setLayoutParams(new GridView.LayoutParams(width,width));return cell;
+            int available=Math.max(1,parent.getWidth()-parent.getPaddingLeft()-parent.getPaddingRight()-(columns-1)*grid.getHorizontalSpacing());
+            int cellSize=Math.max(1,available/columns);
+            cell.setLayoutParams(new GridView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,cellSize));return cell;
         }
     }
     private void loadThumb(Uri uri,ImageView target){
