@@ -11,6 +11,10 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -39,6 +43,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.graphics.Color;
 import java.util.ArrayList;
+import java.io.File;
 import java.util.ArrayDeque;
 import java.util.Date;
 import java.text.DateFormat;
@@ -85,6 +90,7 @@ public class MainActivity extends Activity {
     private int lastImageCount=0,lastVideoCount=0,lastPermissionMask=0;
     private String volumeSummary="Sin consultar",imageQueryErrors="",videoQueryErrors="";
     private boolean albumMode=true,searchMode=false,albumSelectionMode=false,limitedNoticeShown=false,lastFullAccess=false;
+    private boolean lastAllFilesAccess=false,allFilesPromptShown=false;
     private String filter="",sort="date";
     private boolean ascending=false;
     private int columns=4;
@@ -112,7 +118,7 @@ public class MainActivity extends Activity {
         folderGridView=viewPreferences.getBoolean("folder_grid_view",true);
         getWindow().setStatusBarColor(BLACK); getWindow().setNavigationBarColor(BLACK);
         buildUi();
-        lastFullAccess=hasFullMediaAccess();lastPermissionMask=mediaPermissionMask();
+        lastFullAccess=hasFullMediaAccess();lastPermissionMask=mediaPermissionMask();lastAllFilesAccess=hasAllFilesAccess();
         scaleDetector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             @Override public boolean onScale(ScaleGestureDetector d){
                 int next=columns+(d.getScaleFactor()<1?1:-1);
@@ -123,14 +129,16 @@ public class MainActivity extends Activity {
             }
         });
         if(hasPermission()){loadPhotos();showLimitedAccessNotice();} else requestGalleryPermissions();
+        if(Build.VERSION.SDK_INT>=30&&!hasAllFilesAccess())showAllFilesAccessPrompt();
     }
     @Override protected void onResume(){
         super.onResume();
-        boolean full=hasFullMediaAccess();int mask=mediaPermissionMask();
-        if(full!=lastFullAccess||mask!=lastPermissionMask){
-            lastFullAccess=full;lastPermissionMask=mask;
+        boolean full=hasFullMediaAccess();int mask=mediaPermissionMask();boolean all=hasAllFilesAccess();
+        if(full!=lastFullAccess||mask!=lastPermissionMask||all!=lastAllFilesAccess){
+            lastFullAccess=full;lastPermissionMask=mask;lastAllFilesAccess=all;
             if(hasPermission())loadPhotos();
         }
+        if(Build.VERSION.SDK_INT>=30&&!all)allFilesPromptShown=false;
     }
     @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();catalogLoader.shutdownNow();if(smartOrganizer!=null){smartOrganizer.closeModels();smartOrganizer.close();}}
     private int mediaPermissionMask(){
@@ -143,13 +151,16 @@ public class MainActivity extends Activity {
         }
         return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED?1:0;
     }
+    private boolean hasAllFilesAccess(){return Build.VERSION.SDK_INT>=30&&Environment.isExternalStorageManager();}
     private boolean hasFullMediaAccess(){
+        if(hasAllFilesAccess())return true;
         if(Build.VERSION.SDK_INT>=33)
             return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
                 && checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED;
         return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;
     }
     private boolean hasPermission(){
+        if(hasAllFilesAccess())return true;
         if(Build.VERSION.SDK_INT>=34)
             return hasFullMediaAccess()
                 || checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
@@ -171,6 +182,16 @@ public class MainActivity extends Activity {
                 startActivity(intent);
             }).setNegativeButton("Ahora no",null).show();
     }
+    private void showAllFilesAccessPrompt(){
+        if(Build.VERSION.SDK_INT<30||hasAllFilesAccess()||allFilesPromptShown||isFinishing())return;
+        allFilesPromptShown=true;
+        new AlertDialog.Builder(this).setTitle("Acceso completo al almacenamiento")
+            .setMessage("Para localizar carpetas y fotografías que Android no entrega a la galería mediante MediaStore, Galería Propia puede usar el permiso especial «Administrar todos los archivos». La aplicación lo utilizará para explorar y leer archivos multimedia; el escaneo no modificará ni eliminará fotografías originales. Este permiso es amplio y Android lo concede desde Ajustes.")
+            .setPositiveButton("Abrir configuración",(d,w)->{
+                try{Intent i=new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName()));startActivity(i);}
+                catch(Exception e){try{startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));}catch(Exception ignored){Toast.makeText(this,"No se pudo abrir la configuración del permiso.",Toast.LENGTH_LONG).show();}}
+            }).setNegativeButton("Ahora no",null).show();
+    }
     private void requestGalleryPermissions(){
         if(Build.VERSION.SDK_INT>=34)
             requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED},REQUEST);
@@ -180,7 +201,7 @@ public class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
         super.onRequestPermissionsResult(r,p,g);
-        if(r==REQUEST&&hasPermission()){loadPhotos();showLimitedAccessNotice();}
+        if(r==REQUEST&&hasPermission()){loadPhotos();showLimitedAccessNotice();if(Build.VERSION.SDK_INT>=30&&!hasAllFilesAccess())showAllFilesAccessPrompt();}
         else Toast.makeText(this,"Autoriza el acceso a tus fotografías para continuar.",Toast.LENGTH_LONG).show();
     }
 
@@ -347,7 +368,8 @@ public class MainActivity extends Activity {
         for(int n=start;n<end;n++){if(n==selectedIndex)current=n-start;sequence.add(imageList.get(n).uri.toString());}
         i.putStringArrayListExtra("photo_sequence",sequence);i.putExtra("photo_index",current);
         String bucketKey=p.bucketId==null?"":p.bucketId;
-        boolean queryable=personFilterId<0&&(filter.isEmpty()||filter.startsWith("bucket:"));
+        boolean hasDirectFiles=false;for(Photo item:imageList)if("file".equals(item.uri.getScheme())){hasDirectFiles=true;break;}
+        boolean queryable=personFilterId<0&&!hasDirectFiles&&(filter.isEmpty()||filter.startsWith("bucket:"));
         if(queryable){
             int bucketMarker=bucketKey.indexOf(":bucket:");
             int pathMarker=bucketKey.indexOf(":path:");
@@ -388,6 +410,10 @@ public class MainActivity extends Activity {
                     Uri videoUri=Build.VERSION.SDK_INT>=29?MediaStore.Video.Media.getContentUri(volume):MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
                     videoCount+=readMediaCollection(videoUri,volume,true,found,albumMap);
                 }catch(Exception e){if(videoErrors.length()>0)videoErrors.append("\n");videoErrors.append(volume).append(": ").append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());}
+            }
+            if(hasAllFilesAccess()){
+                int[] extra=scanSharedStorage(found,albumMap);
+                imageCount+=extra[0];videoCount+=extra[1];
             }
             ArrayList<Album> foundAlbums=new ArrayList<>(albumMap.values());
             final int images=imageCount,videos=videoCount;
@@ -462,6 +488,57 @@ public class MainActivity extends Activity {
         }
         return count;
     }
+
+    private int[] scanSharedStorage(ArrayList<Photo> found,java.util.LinkedHashMap<String,Album> albumMap){
+        java.util.HashSet<String> known=new java.util.HashSet<>();
+        for(Photo p:found)known.add(p.bucketId+"|"+p.name);
+        java.util.LinkedHashMap<String,File> roots=new java.util.LinkedHashMap<>();
+        try{File primary=Environment.getExternalStorageDirectory();if(primary!=null)roots.put("external_primary",primary);}catch(Exception ignored){}
+        if(Build.VERSION.SDK_INT>=30){
+            try{StorageManager manager=(StorageManager)getSystemService(STORAGE_SERVICE);if(manager!=null)for(StorageVolume volume:manager.getStorageVolumes()){
+                File directory=volume.getDirectory();if(directory==null)continue;
+                String id=volume.isPrimary()?"external_primary":(volume.getUuid()==null?"external":volume.getUuid().toLowerCase(Locale.ROOT));
+                roots.put(id,directory);
+            }}catch(Exception ignored){}
+        }
+        int images=0,videos=0;
+        for(java.util.Map.Entry<String,File> entry:roots.entrySet()){
+            File root=entry.getValue();if(root==null||!root.isDirectory()||!root.canRead())continue;
+            int before=found.size();scanDirectory(root,root,entry.getKey(),0,known,found,albumMap);
+            for(int n=before;n<found.size();n++){if(found.get(n).isVideo)videos++;else images++;}
+        }
+        return new int[]{images,videos};
+    }
+    private void scanDirectory(File directory,File root,String volume,int depth,java.util.Set<String> known,
+            ArrayList<Photo> found,java.util.LinkedHashMap<String,Album> albumMap){
+        if(depth>40||directory==null||!directory.isDirectory()||!directory.canRead())return;
+        String folderName=directory.getName();
+        if(depth>0&&(folderName.startsWith(".")||"Android".equalsIgnoreCase(folderName)))return;
+        File[] children=directory.listFiles();if(children==null)return;
+        for(File child:children)if(child.isFile()&&".nomedia".equalsIgnoreCase(child.getName()))return;
+        for(File child:children){
+            if(child.isDirectory()){scanDirectory(child,root,volume,depth+1,known,found,albumMap);continue;}
+            if(!child.isFile()||!child.canRead())continue;
+            String name=child.getName();int dot=name.lastIndexOf('.');if(dot<1)continue;
+            String ext=name.substring(dot+1).toLowerCase(Locale.ROOT);
+            boolean video=isVideoExtension(ext),image=isImageExtension(ext);if(!video&&!image)continue;
+            try{
+                String relativeParent=root.toPath().relativize(child.getParentFile().toPath()).toString().replace(File.separatorChar,'/');
+                if(!relativeParent.isEmpty())relativeParent+="/";
+                String key="volume:"+volume+":path:"+relativeParent;
+                if(!known.add(key+"|"+name))continue;
+                Uri uri=Uri.fromFile(child);
+                Photo item=new Photo(uri,name,child.lastModified()/1000L,child.length(),
+                    child.getParentFile().getName().isEmpty()?"Almacenamiento":child.getParentFile().getName(),key,0,0,relativeParent,"",video);
+                found.add(item);Album album=albumMap.get(key);
+                if(album==null){album=new Album(key,item.folder,video?null:uri,relativeParent);albumMap.put(key,album);}
+                album.items.add(item);album.count++;
+                if(!video){if(album.cover==null)album.cover=uri;if(album.covers.size()<4&&!album.covers.contains(uri))album.covers.add(uri);}
+            }catch(Exception ignored){}
+        }
+    }
+    private boolean isVideoExtension(String ext){return java.util.Arrays.asList("mp4","m4v","3gp","3gpp","mkv","webm","mov","avi","wmv","mpeg","mpg","ts","mts","m2ts","flv").contains(ext);}
+    private boolean isImageExtension(String ext){return java.util.Arrays.asList("jpg","jpeg","png","webp","gif","bmp","heic","heif","avif","tif","tiff","dng","raw","arw","cr2","cr3","nef","nrw","orf","rw2","pef","srw","jxl").contains(ext);}
 
     private void showLibraryDiagnostics(){
         String message="Fotografías encontradas: "+lastImageCount
@@ -850,8 +927,9 @@ public class MainActivity extends Activity {
             // Attach handlers to the actual recycled cell. Image, mosaic,
             // tiles and label remain non-clickable so every tap reaches it.
             cell.setEnabled(true);cell.setFocusable(false);
-            cell.setOnClickListener(v->handleGridItemClick(pos));
-            cell.setOnLongClickListener(v->handleGridItemLongClick(pos));
+            cell.setTag(pos);
+            cell.setOnClickListener(v->{Object bound=v.getTag();if(bound instanceof Integer)handleGridItemClick((Integer)bound);});
+            cell.setOnLongClickListener(v->{Object bound=v.getTag();return bound instanceof Integer&&handleGridItemLongClick((Integer)bound);});
             if(albumMode){
                 Album a=albums.get(pos);label.setVisibility(View.VISIBLE);image.setVisibility(View.GONE);
                 label.setText((selectedAlbums.contains(a.id)?"✓ ":"")+a.name+" · "+a.count);
