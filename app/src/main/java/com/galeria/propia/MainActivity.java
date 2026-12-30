@@ -337,17 +337,28 @@ public class MainActivity extends Activity {
         if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
         updateStatus();adapter.notifyDataSetChanged();return true;
     }
-    private void handleAlbumClick(Album a){
-        if(a==null||!albums.contains(a))return;
-            if(albumSelectionMode||!selectedAlbums.isEmpty()){
-                albumSelectionMode=true;
-                if(selectedAlbums.contains(a.id))selectedAlbums.remove(a.id);else selectedAlbums.add(a.id);
-                adapter.notifyDataSetChanged();updateStatus();
-            }else navigateTo(false,"bucket:"+a.id);
-            return;
+    private void handleAlbumClick(Album tapped){
+        if(tapped==null||tapped.id==null)return;
+        // Adapter cells can outlive a catalogue refresh for one layout pass.
+        // Resolve the tap against the current catalogue by stable album ID,
+        // rather than silently dropping it because the Java object was replaced.
+        Album a=null;
+        for(Album candidate:albums)if(tapped.id.equals(candidate.id)){a=candidate;break;}
+        if(a==null){Toast.makeText(this,"La carpeta ya no está en la lista. Actualiza la biblioteca.",Toast.LENGTH_SHORT).show();return;}
+        if(albumSelectionMode||!selectedAlbums.isEmpty()){
+            albumSelectionMode=true;
+            if(selectedAlbums.contains(a.id))selectedAlbums.remove(a.id);else selectedAlbums.add(a.id);
+            adapter.notifyDataSetChanged();updateStatus();
+        }else navigateTo(false,"bucket:"+a.id);
     }
-    private void handlePhotoClick(Photo p){
-        if(p==null||!visiblePhotos.contains(p))return;
+    private void handlePhotoClick(Photo tapped){
+        if(tapped==null||tapped.uri==null)return;
+        // Resolve by URI instead of object identity: recycled cells may briefly
+        // retain a Photo from the previous adapter snapshot after a refresh.
+        Photo p=null;
+        for(Photo candidate:visiblePhotos)if(tapped.uri.equals(candidate.uri)){p=candidate;break;}
+        if(p==null)for(Photo candidate:photos)if(tapped.uri.equals(candidate.uri)){p=candidate;break;}
+        if(p==null){Toast.makeText(this,"No se pudo localizar el archivo seleccionado. Actualiza la biblioteca.",Toast.LENGTH_SHORT).show();return;}
         Uri uri=p.uri;
         if(!selected.isEmpty()){
             if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
@@ -579,12 +590,15 @@ public class MainActivity extends Activity {
             // The album owns the exact Photo objects collected while MediaStore
             // was read. Opening it no longer depends on reconstructing a match
             // from BUCKET_ID or RELATIVE_PATH after the tap.
-            if(selectedAlbum!=null)visiblePhotos.addAll(selectedAlbum.items);
-            // Compatibility fallback for providers that returned no in-memory
-            // association (for example a partially indexed legacy collection).
-            if(visiblePhotos.isEmpty()){
-                for(Photo p:photos)if(scopedBucketId.equals(p.bucketId))visiblePhotos.add(p);
-            }
+            // Build the folder from the authoritative catalogue first. The
+            // album's cached list is merged afterward to retain items supplied
+            // by providers whose bucket metadata differs from the folder key.
+            java.util.LinkedHashMap<String,Photo> folderItems=new java.util.LinkedHashMap<>();
+            for(Photo p:photos)if(scopedBucketId.equals(p.bucketId))
+                folderItems.put(p.uri.toString(),p);
+            if(selectedAlbum!=null)for(Photo p:selectedAlbum.items)
+                folderItems.putIfAbsent(p.uri.toString(),p);
+            visiblePhotos.addAll(folderItems.values());
             if(visiblePhotos.isEmpty()&&selectedAlbum!=null){
                 for(Photo p:photos)if(p.folder.equalsIgnoreCase(selectedAlbum.name))visiblePhotos.add(p);
             }
@@ -598,7 +612,7 @@ public class MainActivity extends Activity {
         if(!scopedBucketId.isEmpty()&&visiblePhotos.isEmpty()){
             String folder=scopedBucketId;
             for(Album a:albums)if(scopedBucketId.equals(a.id)){folder=a.name;break;}
-            Toast.makeText(this,"La carpeta «"+folder+"» no tiene elementos indexados en MediaStore.",Toast.LENGTH_LONG).show();
+            Toast.makeText(this,"No se encontraron archivos dentro de la carpeta «"+folder+"».",Toast.LENGTH_LONG).show();
         }
     }
     private void applySort(){
