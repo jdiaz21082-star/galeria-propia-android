@@ -847,8 +847,10 @@ public class MainActivity extends Activity {
                 label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);label.setClickable(false);label.setFocusable(false);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
             }
             image=(ImageView)cell.getChildAt(0);mosaic=(GridLayout)cell.getChildAt(1);label=(TextView)cell.getChildAt(2);
-            // GridView owns item gestures; recycled cells never retain their own click handlers.
-            cell.setClickable(false);cell.setFocusable(false);cell.setOnClickListener(null);cell.setOnLongClickListener(null);
+            // GridView dispatches item clicks through child.performClick().
+            // Keep the cell clickable so OnItemClickListener can receive taps;
+            // the individual thumbnail/mosaic children remain non-clickable.
+            cell.setClickable(true);cell.setEnabled(true);cell.setFocusable(false);cell.setOnClickListener(null);cell.setOnLongClickListener(null);
             if(albumMode){
                 Album a=albums.get(pos);label.setVisibility(View.VISIBLE);image.setVisibility(View.GONE);
                 label.setText((selectedAlbums.contains(a.id)?"✓ ":"")+a.name+" · "+a.count);
