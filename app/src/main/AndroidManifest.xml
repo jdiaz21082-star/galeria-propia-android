@@ -6,6 +6,8 @@
     <application android:theme="@android:style/Theme.Material.NoActionBar"
         android:label="Galería Propia · Beta" android:allowBackup="false"
         android:usesCleartextTraffic="false">
+        <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku" android:multiprocess="false" android:enabled="true" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <activity android:name=".NomediaRecoveryActivity" android:exported="false" />
         <activity android:name=".ViewerActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
