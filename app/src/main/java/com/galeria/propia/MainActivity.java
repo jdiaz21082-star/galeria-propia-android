@@ -234,13 +234,13 @@ public class MainActivity extends Activity {
     }
     private void setMode(boolean albumsMode){navigateTo(albumsMode,"");}
     private void setVideoMode(){
-        if(!videoMode || albumMode || !filter.isEmpty())history.push(new NavState(albumMode,videoMode,filter));
-        albumMode=false;videoMode=true;filter="";personFilterId=-1;personFilterName="";activePersonUris.clear();
+        if(!videoMode || albumMode || !filter.isEmpty())history.push(new NavState(albumMode,videoMode,filter,scopedBucketId));
+        albumMode=false;videoMode=true;filter="";scopedBucketId="";personFilterId=-1;personFilterName="";activePersonUris.clear();
         selected.clear();selectedAlbums.clear();albumSelectionMode=false;updateHeader();adapter.notifyDataSetChanged();
     }
     private void navigateTo(boolean albumsMode,String newFilter){
         if(this.albumMode!=albumsMode || this.videoMode || !this.filter.equals(newFilter)){
-            history.push(new NavState(this.albumMode,this.videoMode,this.filter));
+            history.push(new NavState(this.albumMode,this.videoMode,this.filter,scopedBucketId));
         }
         this.albumMode=albumsMode;this.videoMode=false;this.filter=newFilter;
         scopedBucketId=newFilter!=null&&newFilter.startsWith("bucket:")?newFilter.substring(7):"";
@@ -256,7 +256,7 @@ public class MainActivity extends Activity {
         }
         if(personFilterId>=0){
             personFilterId=-1;personFilterName="";activePersonUris.clear();
-            if(!history.isEmpty()){NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;scopedBucketId=filter.startsWith("bucket:")?filter.substring(7):"";}
+            if(!history.isEmpty()){NavState previous=history.pop();albumMode=previous.albumMode;videoMode=previous.videoMode;filter=previous.filter;scopedBucketId=previous.bucketId;}
             updateHeader();adapter.notifyDataSetChanged();return;
         }
         if(!history.isEmpty()){
@@ -601,9 +601,9 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(person.displayName()+" · "+person.photoCount+" fotografías")
             .setItems(actions,(dialog,which)->{
                 if(which==0){
-                    history.push(new NavState(albumMode,videoMode,filter));
+                    history.push(new NavState(albumMode,videoMode,filter,scopedBucketId));
                     personFilterId=person.id;
-                    personFilterName=person.displayName();
+                    personFilterName=person.displayName();scopedBucketId="";
                     activePersonUris=smartOrganizer.getPersonPhotoUris(person.id);
                     albumMode=false;filter="";
                     updateHeader();adapter.notifyDataSetChanged();
@@ -786,7 +786,7 @@ public class MainActivity extends Activity {
             });
         }catch(RejectedExecutionException full){pendingThumbs.remove(key);}
     }
-    private static class NavState{final boolean albumMode,videoMode;final String filter;NavState(boolean a,boolean v,String f){albumMode=a;videoMode=v;filter=f;} NavState(boolean a,String f){this(a,false,f);}}
+    private static class NavState{final boolean albumMode,videoMode;final String filter,bucketId;NavState(boolean a,boolean v,String f,String b){albumMode=a;videoMode=v;filter=f;bucketId=b==null?"":b;} NavState(boolean a,boolean v,String f){this(a,v,f,"");} NavState(boolean a,String f){this(a,false,f,"");}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,location;final long date,size;final int width,height;final boolean isVideo;Photo(Uri u,String n,long d,long s,String f,String b,int w,int h,String loc,boolean video){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;width=w;height=h;location=loc;isVideo=video;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
 }

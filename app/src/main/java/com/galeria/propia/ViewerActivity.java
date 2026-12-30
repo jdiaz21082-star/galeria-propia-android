@@ -165,7 +165,7 @@ public class ViewerActivity extends Activity {
         if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IllegalStateException("Formato de imagen no compatible o archivo dañado");
         ActivityManager manager=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
         long memoryClass=manager==null?256L:manager.getMemoryClass();
-        long maxPixels=Math.min(32_000_000L,Math.max(12_000_000L,memoryClass*1024L*1024L/32L));
+        long maxPixels=Math.min(48_000_000L,Math.max(24_000_000L,memoryClass*1024L*1024L/10L));
         int sample=1;
         while(((long)bounds.outWidth/sample)*((long)bounds.outHeight/sample)>maxPixels||Math.max(bounds.outWidth,bounds.outHeight)/sample>10000)sample*=2;
         BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=sample;options.inPreferredConfig=Bitmap.Config.ARGB_8888;
