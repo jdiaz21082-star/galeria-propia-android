@@ -325,8 +325,7 @@ public class MainActivity extends Activity {
         columns.add(MediaStore.Images.ImageColumns.BUCKET_ID);
         columns.add(MediaStore.MediaColumns.WIDTH);
         columns.add(MediaStore.MediaColumns.HEIGHT);
-        columns.add(MediaStore.Images.ImageColumns.LATITUDE);
-        columns.add(MediaStore.Images.ImageColumns.LONGITUDE);
+        if(!isVideo){columns.add(MediaStore.Images.ImageColumns.LATITUDE);columns.add(MediaStore.Images.ImageColumns.LONGITUDE);}
         if(Build.VERSION.SDK_INT>=29)columns.add(MediaStore.MediaColumns.RELATIVE_PATH);
         int count=0;
         try(Cursor c=getContentResolver().query(collection,columns.toArray(new String[0]),null,null,MediaStore.MediaColumns.DATE_ADDED+" DESC")){
@@ -340,8 +339,8 @@ public class MainActivity extends Activity {
             int bid=c.getColumnIndex(MediaStore.Images.ImageColumns.BUCKET_ID);
             int width=c.getColumnIndex(MediaStore.MediaColumns.WIDTH);
             int height=c.getColumnIndex(MediaStore.MediaColumns.HEIGHT);
-            int lat=c.getColumnIndex(MediaStore.Images.ImageColumns.LATITUDE);
-            int lon=c.getColumnIndex(MediaStore.Images.ImageColumns.LONGITUDE);
+            int lat=isVideo?-1:c.getColumnIndex(MediaStore.Images.ImageColumns.LATITUDE);
+            int lon=isVideo?-1:c.getColumnIndex(MediaStore.Images.ImageColumns.LONGITUDE);
             int relative=c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH);
             while(c.moveToNext()){
                 Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));
@@ -676,6 +675,8 @@ public class MainActivity extends Activity {
                 Bitmap b=null;
                 try{
                     if(Build.VERSION.SDK_INT>=29)b=getContentResolver().loadThumbnail(uri,new android.util.Size(160,160),null);
+                    else if(uri.getPath()!=null&&uri.getPath().contains("/video/"))
+                        b=MediaStore.Video.Thumbnails.getThumbnail(getContentResolver(),ContentUris.parseId(uri),MediaStore.Video.Thumbnails.MINI_KIND,null);
                     else{android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=4;try(java.io.InputStream in=getContentResolver().openInputStream(uri)){b=android.graphics.BitmapFactory.decodeStream(in,null,o);}}
                 }catch(Exception ignored){}finally{pendingThumbs.remove(key);}
                 if(b!=null){cache.put(key,b);Bitmap result=b;main.post(()->{if(key.equals(target.getTag()))target.setImageBitmap(result);if(adapter!=null)adapter.notifyDataSetChanged();});}
