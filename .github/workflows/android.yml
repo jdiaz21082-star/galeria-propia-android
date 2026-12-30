@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           APK_SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          key_cert=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk -F': ' '/SHA1:/{print $2;exit}' | tr -d ':')
+          key_cert=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk -F': ' '/SHA1:/{print $2;exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
           apk_cert=$("$APK_SIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | awk -F': ' '/certificate SHA-1 digest:/{print $2;exit}' | tr -d ':')
           echo "Persistent beta key: $key_cert"
           echo "APK signature:       $apk_cert"
