@@ -31,6 +31,7 @@ import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
+import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
@@ -71,7 +72,7 @@ public class MainActivity extends Activity {
     private SmartOrganizer smartOrganizer;
     private ProgressDialog indexingDialog;
     private int indexingTotal=0,indexingDone=0;
-    private final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(24*1024*1024){
+    private final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(48*1024*1024){
         @Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}
     };
     private GridView grid;
@@ -84,7 +85,8 @@ public class MainActivity extends Activity {
     private boolean albumMode=true,searchMode=false,albumSelectionMode=false,limitedNoticeShown=false,lastFullAccess=false;
     private String filter="",sort="date";
     private boolean ascending=false;
-    private int columns=3;
+    private int columns=4;
+    private boolean folderGridView=true;
     private SharedPreferences viewPreferences;
     private ScaleGestureDetector scaleDetector;
     private static final int REQUEST=41;
@@ -103,7 +105,9 @@ public class MainActivity extends Activity {
         viewPreferences=getSharedPreferences(VIEW_PREFS,MODE_PRIVATE);
         sort=viewPreferences.getString("sort","date");
         ascending=viewPreferences.getBoolean("ascending",false);
-        columns=Math.max(2,Math.min(7,viewPreferences.getInt("columns",3)));
+        if(!viewPreferences.getBoolean("columns_default_v15",false)){viewPreferences.edit().putInt("columns",4).putBoolean("columns_default_v15",true).apply();}
+        columns=Math.max(2,Math.min(7,viewPreferences.getInt("columns",4)));
+        folderGridView=viewPreferences.getBoolean("folder_grid_view",true);
         getWindow().setStatusBarColor(BLACK); getWindow().setNavigationBarColor(BLACK);
         buildUi();
         lastFullAccess=hasFullMediaAccess();lastPermissionMask=mediaPermissionMask();
@@ -365,7 +369,8 @@ public class MainActivity extends Activity {
                     width>=0&&!c.isNull(width)?c.getInt(width):0,height>=0&&!c.isNull(height)?c.getInt(height):0,location,isVideo);
                 found.add(item);count++;
                 Album album=albumMap.get(key);
-                if(album==null){album=new Album(key,folder,uri);albumMap.put(key,album);}
+                if(album==null){album=new Album(key,folder,isVideo?null:uri);albumMap.put(key,album);}
+                if(!isVideo && album.covers.size()<4)album.covers.add(uri);
                 album.count++;
             }
         }
@@ -417,6 +422,7 @@ public class MainActivity extends Activity {
     private void showOptions(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
         if(albumMode){
+            pm.getMenu().add((folderGridView?"✓ ":"")+"Vista en cuadrícula (2×2)").setOnMenuItemClickListener(i->{folderGridView=!folderGridView;viewPreferences.edit().putBoolean("folder_grid_view",folderGridView).apply();adapter.notifyDataSetChanged();return true;});
             pm.getMenu().add("Seleccionar carpetas").setOnMenuItemClickListener(i->{albumSelectionMode=true;selectedAlbums.clear();adapter.notifyDataSetChanged();updateStatus();return true;});
             pm.getMenu().add("Seleccionar todos los álbumes").setOnMenuItemClickListener(i->{albumSelectionMode=true;for(Album a:albums)selectedAlbums.add(a.id);adapter.notifyDataSetChanged();updateStatus();return true;});
             pm.getMenu().add("Finalizar selección").setOnMenuItemClickListener(i->{albumSelectionMode=false;adapter.notifyDataSetChanged();updateStatus();return true;});
@@ -725,15 +731,22 @@ public class MainActivity extends Activity {
         @Override public long getItemId(int p){return p;}
         @Override public View getView(int pos,View convert,ViewGroup parent){
             FrameLayout cell=convert instanceof FrameLayout?(FrameLayout)convert:new FrameLayout(MainActivity.this);
-            ImageView image;TextView label;
-            if(cell.getChildCount()==0){image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
-                label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));}
-            image=(ImageView)cell.getChildAt(0);label=(TextView)cell.getChildAt(1);
+            ImageView image;TextView label;GridLayout mosaic;
+            if(cell.getChildCount()==0){
+                image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
+                mosaic=new GridLayout(MainActivity.this);mosaic.setColumnCount(2);mosaic.setRowCount(2);cell.addView(mosaic,new FrameLayout.LayoutParams(-1,-1));
+                label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+            }
+            image=(ImageView)cell.getChildAt(0);mosaic=(GridLayout)cell.getChildAt(1);label=(TextView)cell.getChildAt(2);
             if(albumMode){
-                Album a=albums.get(pos);label.setVisibility(View.VISIBLE);
+                Album a=albums.get(pos);label.setVisibility(View.VISIBLE);image.setVisibility(View.GONE);
                 label.setText((selectedAlbums.contains(a.id)?"✓ ":"")+a.name+" · "+a.count);
                 cell.setBackgroundColor(selectedAlbums.contains(a.id)?0xff164a46:BLACK);
-                loadThumb(a.cover,image);
+                if(folderGridView){
+                    mosaic.setVisibility(View.VISIBLE);
+                    while(mosaic.getChildCount()<4){int tileIndex=mosaic.getChildCount();ImageView tile=new ImageView(MainActivity.this);tile.setScaleType(ImageView.ScaleType.CENTER_CROP);GridLayout.LayoutParams glp=new GridLayout.LayoutParams(GridLayout.spec(tileIndex/2,1,1f),GridLayout.spec(tileIndex%2,1,1f));glp.width=0;glp.height=0;glp.setMargins(1,1,1,1);mosaic.addView(tile,glp);}
+                    for(int t=0;t<4;t++){ImageView tile=(ImageView)mosaic.getChildAt(t);if(t<a.covers.size()){tile.setVisibility(View.VISIBLE);loadThumb(a.covers.get(t),tile);}else{tile.setVisibility(View.INVISIBLE);}}
+                }else{mosaic.setVisibility(View.GONE);image.setVisibility(View.VISIBLE);if(a.cover!=null)loadThumb(a.cover,image);}
                 cell.setOnClickListener(v->{
                     if(albumSelectionMode || !selectedAlbums.isEmpty()){
                         albumSelectionMode=true;
@@ -747,6 +760,7 @@ public class MainActivity extends Activity {
                     notifyDataSetChanged();updateStatus();return true;
                 });
             }else{
+                mosaic.setVisibility(View.GONE);image.setVisibility(View.VISIBLE);
                 Photo p=(Photo)getItem(pos);if(p==null)return cell;Uri uri=p.uri;
                 label.setVisibility(p.isVideo?View.VISIBLE:View.GONE);
                 if(p.isVideo){label.setText("▶  VÍDEO");label.setBackgroundColor(0x99000000);}
@@ -758,8 +772,14 @@ public class MainActivity extends Activity {
                     try{startActivity(Intent.createChooser(i,"Reproducir video"));}catch(Exception e){Toast.makeText(MainActivity.this,"No se encontró un reproductor compatible.",Toast.LENGTH_SHORT).show();}
                 }else{
                     Intent i=new Intent(MainActivity.this,ViewerActivity.class);i.setData(uri);
-                    ArrayList<String> sequence=new ArrayList<>();int current=0;
-                    for(int index=0;index<visiblePhotos.size();index++){Photo item=visiblePhotos.get(index);if(!item.isVideo){if(item.uri.equals(uri))current=sequence.size();sequence.add(item.uri.toString());}}
+                    // Keep the Intent small: thousands of URI strings can exceed Binder's transaction limit.
+                    final int window=160;int selectedIndex=0;ArrayList<Photo> imageList=new ArrayList<>();
+                    for(Photo item:visiblePhotos)if(!item.isVideo)imageList.add(item);
+                    for(int n=0;n<imageList.size();n++)if(imageList.get(n).uri.equals(uri)){selectedIndex=n;break;}
+                    int start=Math.max(0,Math.min(selectedIndex-window/2,Math.max(0,imageList.size()-window)));
+                    int end=Math.min(imageList.size(),start+window);
+                    ArrayList<String> sequence=new ArrayList<>(end-start);int current=0;
+                    for(int n=start;n<end;n++){if(n==selectedIndex)current=n-start;sequence.add(imageList.get(n).uri.toString());}
                     i.putStringArrayListExtra("photo_sequence",sequence);i.putExtra("photo_index",current);
                     startActivity(i);
                 }});
@@ -777,7 +797,7 @@ public class MainActivity extends Activity {
             loader.execute(()->{
                 Bitmap b=null;
                 try{
-                    if(Build.VERSION.SDK_INT>=29)b=getContentResolver().loadThumbnail(uri,new android.util.Size(160,160),null);
+                    if(Build.VERSION.SDK_INT>=29)b=getContentResolver().loadThumbnail(uri,new android.util.Size(384,384),null);
                     else if(uri.getPath()!=null&&uri.getPath().contains("/video/"))
                         b=MediaStore.Video.Thumbnails.getThumbnail(getContentResolver(),ContentUris.parseId(uri),MediaStore.Video.Thumbnails.MINI_KIND,null);
                     else{android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=4;try(java.io.InputStream in=getContentResolver().openInputStream(uri)){b=android.graphics.BitmapFactory.decodeStream(in,null,o);}}
@@ -788,5 +808,5 @@ public class MainActivity extends Activity {
     }
     private static class NavState{final boolean albumMode,videoMode;final String filter,bucketId;NavState(boolean a,boolean v,String f,String b){albumMode=a;videoMode=v;filter=f;bucketId=b==null?"":b;} NavState(boolean a,boolean v,String f){this(a,v,f,"");} NavState(boolean a,String f){this(a,false,f,"");}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,location;final long date,size;final int width,height;final boolean isVideo;Photo(Uri u,String n,long d,long s,String f,String b,int w,int h,String loc,boolean video){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;width=w;height=h;location=loc;isVideo=video;}}
-    private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
+    private static class Album{final String id,name;final Uri cover;final ArrayList<Uri> covers=new ArrayList<>(4);int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;if(u!=null)covers.add(u);}}
 }
