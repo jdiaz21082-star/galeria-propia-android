@@ -337,19 +337,18 @@ public class MainActivity extends Activity {
         if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
         updateStatus();adapter.notifyDataSetChanged();return true;
     }
-    private void handleGridItemClick(int position){
-        if(albumMode){
-            if(position<0||position>=albums.size())return;
-            Album a=albums.get(position);
+    private void handleAlbumClick(Album a){
+        if(a==null||!albums.contains(a))return;
             if(albumSelectionMode||!selectedAlbums.isEmpty()){
                 albumSelectionMode=true;
                 if(selectedAlbums.contains(a.id))selectedAlbums.remove(a.id);else selectedAlbums.add(a.id);
                 adapter.notifyDataSetChanged();updateStatus();
             }else navigateTo(false,"bucket:"+a.id);
             return;
-        }
-        if(position<0||position>=visiblePhotos.size())return;
-        Photo p=visiblePhotos.get(position);Uri uri=p.uri;
+    }
+    private void handlePhotoClick(Photo p){
+        if(p==null||!visiblePhotos.contains(p))return;
+        Uri uri=p.uri;
         if(!selected.isEmpty()){
             if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
             updateStatus();adapter.notifyDataSetChanged();return;
@@ -360,8 +359,9 @@ public class MainActivity extends Activity {
             return;
         }
         Intent i=new Intent(this,ViewerActivity.class);i.setData(uri);
-        // Keep the Intent small: thousands of URI strings can exceed Binder's transaction limit.
-        final int window=160;int selectedIndex=position;ArrayList<Photo> imageList=new ArrayList<>();
+        // Pass the exact visible objects to the viewer; never rebuild this folder
+        // from a second, independent MediaStore query.
+        final int window=160;int selectedIndex=0;ArrayList<Photo> imageList=new ArrayList<>();
         for(Photo item:visiblePhotos)if(!item.isVideo)imageList.add(item);
         selectedIndex=0;
         for(int n=0;n<imageList.size();n++)if(imageList.get(n).uri.equals(uri)){selectedIndex=n;break;}
@@ -370,24 +370,6 @@ public class MainActivity extends Activity {
         ArrayList<String> sequence=new ArrayList<>(end-start);int current=0;
         for(int n=start;n<end;n++){if(n==selectedIndex)current=n-start;sequence.add(imageList.get(n).uri.toString());}
         i.putStringArrayListExtra("photo_sequence",sequence);i.putExtra("photo_index",current);
-        String bucketKey=p.bucketId==null?"":p.bucketId;
-        boolean hasDirectFiles=false;for(Photo item:imageList)if("file".equals(item.uri.getScheme())){hasDirectFiles=true;break;}
-        boolean queryable=personFilterId<0&&!hasDirectFiles&&(filter.isEmpty()||filter.startsWith("bucket:"));
-        if(queryable){
-            int bucketMarker=bucketKey.indexOf(":bucket:");
-            int pathMarker=bucketKey.indexOf(":path:");
-            if(bucketKey.isEmpty()||bucketMarker>0||pathMarker>0||filter.isEmpty()){
-                i.putExtra("viewer_query_media",true);
-                if(bucketMarker>0){
-                    i.putExtra("viewer_volume",bucketKey.substring(7,bucketMarker));
-                    i.putExtra("viewer_bucket",bucketKey.substring(bucketMarker+8));
-                }else if(pathMarker>0){
-                    i.putExtra("viewer_volume",bucketKey.substring(7,pathMarker));
-                    i.putExtra("viewer_relative_path",bucketKey.substring(pathMarker+6));
-                }
-                i.putExtra("viewer_sort",sort);i.putExtra("viewer_ascending",ascending);
-            }
-        }
         startActivity(i);
     }
 
@@ -926,7 +908,12 @@ public class MainActivity extends Activity {
     private class PhotoAdapter extends BaseAdapter{
         @Override public int getCount(){return albumMode?albums.size():visiblePhotos.size();}
         @Override public Object getItem(int pos){return albumMode?albums.get(pos):visiblePhotos.get(pos);}
-        @Override public long getItemId(int p){return p;}
+        @Override public boolean hasStableIds(){return true;}
+        @Override public long getItemId(int pos){
+            Object item=getItem(pos);
+            String key=item instanceof Album?"A:"+((Album)item).id:"P:"+((Photo)item).uri.toString();
+            return key.hashCode();
+        }
         @Override public View getView(int pos,View convert,ViewGroup parent){
             FrameLayout cell=convert instanceof FrameLayout?(FrameLayout)convert:new FrameLayout(MainActivity.this);
             ImageView image;TextView label;GridLayout mosaic;
@@ -939,9 +926,28 @@ public class MainActivity extends Activity {
             // Attach handlers to the actual recycled cell. Image, mosaic,
             // tiles and label remain non-clickable so every tap reaches it.
             cell.setEnabled(true);cell.setFocusable(false);
-            cell.setTag(pos);
-            cell.setOnClickListener(v->{Object bound=v.getTag();if(bound instanceof Integer)handleGridItemClick((Integer)bound);});
-            cell.setOnLongClickListener(v->{Object bound=v.getTag();return bound instanceof Integer&&handleGridItemLongClick((Integer)bound);});
+            final Object boundItem=getItem(pos);
+            cell.setTag(boundItem);
+            cell.setOnClickListener(v->{
+                Object bound=v.getTag();
+                if(bound instanceof Album)handleAlbumClick((Album)bound);
+                else if(bound instanceof Photo)handlePhotoClick((Photo)bound);
+            });
+            cell.setOnLongClickListener(v->{
+                Object bound=v.getTag();
+                if(bound instanceof Album){
+                    Album a=(Album)bound;if(!albums.contains(a))return true;
+                    albumSelectionMode=true;
+                    if(selectedAlbums.contains(a.id))selectedAlbums.remove(a.id);else selectedAlbums.add(a.id);
+                    adapter.notifyDataSetChanged();updateStatus();return true;
+                }
+                if(bound instanceof Photo){
+                    Photo p=(Photo)bound;if(!visiblePhotos.contains(p))return true;
+                    if(selected.contains(p.uri))selected.remove(p.uri);else selected.add(p.uri);
+                    updateStatus();adapter.notifyDataSetChanged();return true;
+                }
+                return true;
+            });
             if(albumMode){
                 Album a=albums.get(pos);label.setVisibility(View.VISIBLE);image.setVisibility(View.GONE);
                 label.setText((selectedAlbums.contains(a.id)?"✓ ":"")+a.name+" · "+a.count);
