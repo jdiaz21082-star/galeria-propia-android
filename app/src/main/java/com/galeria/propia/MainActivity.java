@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
     private GridView grid;
     private PhotoAdapter adapter;
     private TextView title,status,photosTab,albumsTab;
-    private boolean albumMode=false,searchMode=false,albumSelectionMode=false,limitedNoticeShown=false;
+    private boolean albumMode=false,searchMode=false,albumSelectionMode=false,limitedNoticeShown=false,lastFullAccess=false;
     private String filter="",sort="date";
     private boolean ascending=false;
     private int columns=3;
@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
         smartOrganizer=new SmartOrganizer(this);
         getWindow().setStatusBarColor(BLACK); getWindow().setNavigationBarColor(BLACK);
         buildUi();
+        lastFullAccess=hasFullImageAccess();
         scaleDetector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             @Override public boolean onScale(ScaleGestureDetector d){
                 int next=columns+(d.getScaleFactor()<1?1:-1);
@@ -102,6 +103,14 @@ public class MainActivity extends Activity {
             }
         });
         if(hasPermission()){loadPhotos();showLimitedAccessNotice();} else requestGalleryPermissions();
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        boolean full=hasFullImageAccess();
+        if(full!=lastFullAccess){
+            lastFullAccess=full;
+            if(hasPermission())loadPhotos();
+        }
     }
     @Override protected void onDestroy(){super.onDestroy();loader.shutdownNow();catalogLoader.shutdownNow();if(smartOrganizer!=null){smartOrganizer.closeModels();smartOrganizer.close();}}
     private String permission(){return Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_IMAGES:Manifest.permission.READ_EXTERNAL_STORAGE;}
@@ -164,7 +173,9 @@ public class MainActivity extends Activity {
         tabs.addView(photosTab,new LinearLayout.LayoutParams(0,56,1));tabs.addView(albumsTab,new LinearLayout.LayoutParams(0,56,1));
         photosTab.setOnClickListener(v->setMode(false));albumsTab.setOnClickListener(v->setMode(true));root.addView(tabs);
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
-        status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
+        status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);
+        status.setOnClickListener(v->{if(!hasFullImageAccess()){limitedNoticeShown=false;showLimitedAccessNotice();}});
+        root.addView(status);
         grid=new GridView(this);grid.setBackgroundColor(BLACK);grid.setNumColumns(columns);grid.setVerticalSpacing(2);grid.setHorizontalSpacing(2);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
         grid.setOnTouchListener((v,e)->{scaleDetector.onTouchEvent(e);return false;});
