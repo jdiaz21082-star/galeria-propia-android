@@ -513,7 +513,10 @@ public class MainActivity extends Activity {
             ArrayList<Photo> found,java.util.LinkedHashMap<String,Album> albumMap){
         if(depth>40||directory==null||!directory.isDirectory()||!directory.canRead())return;
         String folderName=directory.getName();
-        if(depth>0&&(folderName.startsWith(".")||"Android".equalsIgnoreCase(folderName)))return;
+        if(depth>0&&folderName.startsWith("."))return;
+        try{String rel=root.toPath().relativize(directory.toPath()).toString().replace(File.separatorChar,'/');
+            if(rel.equals("Android/data")||rel.startsWith("Android/data/")||rel.equals("Android/obb")||rel.startsWith("Android/obb/"))return;
+        }catch(Exception ignored){}
         File[] children=directory.listFiles();if(children==null)return;
         for(File child:children)if(child.isFile()&&".nomedia".equalsIgnoreCase(child.getName()))return;
         for(File child:children){
