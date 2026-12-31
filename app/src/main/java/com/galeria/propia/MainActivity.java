@@ -73,6 +73,8 @@ public class MainActivity extends Activity {
     private boolean albumMode=false,folderMode=false,searchMode=false;
     private String filter="",sort="date";
     private String activeAlbumId=null;
+    // Folder navigation is independent from album navigation.
+    private String activeFolderId=null;
     private boolean ascending=false;
     private int columns=3;
     private ScaleGestureDetector scaleDetector;
@@ -152,8 +154,24 @@ public class MainActivity extends Activity {
         root.requestApplyInsets();
         updateHeader();
     }
-    private void setMode(boolean albumsMode){folderMode=false;navigateTo(albumsMode,"");}
-    private void setFolderMode(){history.push(new NavState(albumMode,folderMode,filter,activeAlbumId));albumMode=false;folderMode=true;filter="";activeAlbumId=null;selected.clear();updateHeader();adapter.notifyDataSetChanged();}
+    private void setMode(boolean albumsMode){
+        history.clear();
+        folderMode=false;
+        activeFolderId=null;
+        navigateTo(albumsMode,"");
+    }
+    private void setFolderMode(){
+        history.clear();
+        albumMode=false;
+        folderMode=true;
+        filter="";
+        activeAlbumId=null;
+        activeFolderId=null;
+        selected.clear();
+        rebuildVisiblePhotos();
+        updateHeader();
+        adapter.notifyDataSetChanged();
+    }
     private void navigateTo(boolean albumsMode,String newFilter){
         if(this.albumMode!=albumsMode || !this.filter.equals(newFilter)){
             history.push(new NavState(this.albumMode,this.folderMode,this.filter,this.activeAlbumId));
@@ -165,8 +183,20 @@ public class MainActivity extends Activity {
         if(!selected.isEmpty()){
             selected.clear();adapter.notifyDataSetChanged();updateStatus();return;
         }
+        if(activeFolderId!=null){
+            activeFolderId=null;
+            folderMode=true;
+            albumMode=false;
+            activeAlbumId=null;
+            filter="";
+            rebuildVisiblePhotos();
+            updateHeader();
+            adapter.notifyDataSetChanged();
+            return;
+        }
         if(!history.isEmpty()){
             NavState previous=history.pop();albumMode=previous.albumMode;folderMode=previous.folderMode;filter=previous.filter;activeAlbumId=previous.albumId;
+            activeFolderId=null;
             rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();return;
         }
         if(albumMode){albumMode=false;filter="";activeAlbumId=null;rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();return;}
@@ -175,23 +205,35 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
     private void updateHeader(){
-        title.setText(folderMode?"Carpetas":(albumMode?"Álbumes":"Galería"));
+        String folderTitle=null;
+        if(activeFolderId!=null){for(Folder f:folders)if(activeFolderId.equals(f.id)){folderTitle=f.displayName;break;}}
+        title.setText(activeFolderId!=null?(folderTitle==null?"Carpeta":folderTitle):(folderMode?"Carpetas":(albumMode?"Álbumes":"Galería")));
         photosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);foldersTab.setTextColor(WHITE);
-        photosTab.setBackgroundColor(!albumMode&&!folderMode?0xff245b56:BLACK);
+        photosTab.setBackgroundColor(!albumMode&&!folderMode&&activeFolderId==null?0xff245b56:BLACK);
         albumsTab.setBackgroundColor(albumMode?0xff245b56:BLACK);
-        foldersTab.setBackgroundColor(folderMode?0xff245b56:BLACK);
+        foldersTab.setBackgroundColor(folderMode||activeFolderId!=null?0xff245b56:BLACK);
         updateStatus();
     }
-    private void updateStatus(){if(status!=null)status.setText(folderMode?folders.size()+" carpetas":(albumMode?albums.size()+" álbumes":(activeAlbumId!=null?visiblePhotos.size()+" fotografías en carpeta":photos.size()+" fotografías"))+(selected.isEmpty()?"":" · "+selected.size()+" seleccionadas"));}
+    private void updateStatus(){
+        if(status==null)return;
+        String value;
+        if(folderMode)value=folders.size()+" carpetas";
+        else if(activeFolderId!=null)value=visiblePhotos.size()+" fotografías en carpeta";
+        else if(albumMode)value=albums.size()+" álbumes";
+        else if(activeAlbumId!=null)value=visiblePhotos.size()+" fotografías en álbum";
+        else value=photos.size()+" fotografías";
+        status.setText(value+(selected.isEmpty()?"":" · "+selected.size()+" seleccionadas"));
+    }
     private void openAlbum(Album album){
         history.push(new NavState(albumMode,folderMode,filter,activeAlbumId));
-        albumMode=false;filter="";activeAlbumId=album.id;selected.clear();
+        albumMode=false;folderMode=false;filter="";activeAlbumId=album.id;activeFolderId=null;selected.clear();
         rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
     }
     private void rebuildVisiblePhotos(){
         visiblePhotos.clear();
         for(Photo p:photos){
-            if(activeAlbumId!=null&&!activeAlbumId.equals(p.bucketId)&&!activeAlbumId.equals(p.folderId))continue;
+            if(activeFolderId!=null&&!activeFolderId.equals(p.folderId))continue;
+            if(activeAlbumId!=null&&!activeAlbumId.equals(p.bucketId))continue;
             if(!filter.isEmpty()&&!matches(p))continue;
             visiblePhotos.add(p);
         }
@@ -488,7 +530,18 @@ public class MainActivity extends Activity {
             });
         }catch(RejectedExecutionException saturated){pendingThumbs.remove(key);}
     }
-    private void openFolder(Folder folder){history.push(new NavState(albumMode,folderMode,filter,activeAlbumId));folderMode=false;albumMode=false;filter="";activeAlbumId=folder.id;selected.clear();rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();}
+    private void openFolder(Folder folder){
+        history.clear();
+        folderMode=false;
+        albumMode=false;
+        filter="";
+        activeAlbumId=null;
+        activeFolderId=folder.id;
+        selected.clear();
+        rebuildVisiblePhotos();
+        updateHeader();
+        adapter.notifyDataSetChanged();
+    }
     private static class NavState{final boolean albumMode,folderMode;final String filter,albumId;NavState(boolean a,boolean fm,String f,String id){albumMode=a;folderMode=fm;filter=f;albumId=id;}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,volumeName,path,folderId;final long date,size;Photo(Uri u,String n,long d,long s,String f,String b,String v,String p,String fi){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;volumeName=v;path=p;folderId=fi;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
