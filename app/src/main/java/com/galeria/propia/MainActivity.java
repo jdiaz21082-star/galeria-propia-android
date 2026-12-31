@@ -153,7 +153,7 @@ public class MainActivity extends Activity {
     private void setMode(boolean albumsMode){navigateTo(albumsMode,"");}
     private void navigateTo(boolean albumsMode,String newFilter){
         if(this.albumMode!=albumsMode || !this.filter.equals(newFilter)){
-            history.push(new NavState(this.albumMode,this.filter));
+            history.push(new NavState(this.albumMode,this.filter,this.activeAlbumId));
         }
         this.albumMode=albumsMode;this.filter=newFilter;this.activeAlbumId=null;selected.clear();
         rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
