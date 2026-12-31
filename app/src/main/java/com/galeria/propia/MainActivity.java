@@ -131,6 +131,35 @@ public class MainActivity extends Activity {
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
         grid=new GridView(this);grid.setBackgroundColor(BLACK);grid.setNumColumns(columns);grid.setVerticalSpacing(2);grid.setHorizontalSpacing(2);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
+        // Centralize item activation in GridView instead of recycled child views.
+        grid.setOnItemClickListener((parent, view, position, itemId)->{
+            if(folderMode){
+                if(position>=0&&position<folders.size())openFolder(folders.get(position));
+                return;
+            }
+            if(albumMode){
+                if(position>=0&&position<albums.size())openAlbum(albums.get(position));
+                return;
+            }
+            if(position<0||position>=visiblePhotos.size())return;
+            Photo photo=visiblePhotos.get(position);
+            Uri uri=photo.uri;
+            if(!selected.isEmpty()){
+                if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
+                updateStatus();
+                adapter.notifyDataSetChanged();
+                return;
+            }
+            try{
+                Intent intent=new Intent(MainActivity.this,ViewerActivity.class);
+                intent.setData(uri);
+                intent.putExtra("photo_path",photo.path);
+                startActivity(intent);
+            }catch(Exception error){
+                android.util.Log.e("GaleriaPropia","No se pudo iniciar el visor para "+uri,error);
+                Toast.makeText(MainActivity.this,"No se pudo abrir el visor. Intenta nuevamente.",Toast.LENGTH_SHORT).show();
+            }
+        });
         grid.setOnTouchListener((v,e)->{scaleDetector.onTouchEvent(e);return false;});
         root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
@@ -479,11 +508,11 @@ public class MainActivity extends Activity {
             image=(ImageView)cell.getChildAt(0);label=(TextView)cell.getChildAt(1);
             if(folderMode){
                 Folder f=folders.get(pos);label.setVisibility(View.VISIBLE);label.setText(f.displayName+" · "+f.count+"\n"+f.fullPath);label.setMaxLines(2);
-                loadThumb(f.cover,image);cell.setOnClickListener(v->openFolder(f));cell.setOnLongClickListener(null);
+                loadThumb(f.cover,image);cell.setOnClickListener(null);cell.setOnLongClickListener(null);
             }else if(albumMode){
                 Album a=albums.get(pos);label.setVisibility(View.VISIBLE);label.setText(a.name+" · "+a.count);
                 loadThumb(a.cover,image);
-                cell.setOnClickListener(v->openAlbum(a));
+                cell.setOnClickListener(null);
                 cell.setOnLongClickListener(null);
             }else{
                 Photo p=(Photo)getItem(pos);if(p==null)return cell;Uri uri=p.uri;
@@ -491,7 +520,7 @@ public class MainActivity extends Activity {
                 loadThumb(uri,image);
                 cell.setBackgroundColor(selected.contains(uri)?0xff164a46:BLACK);
                 cell.setOnLongClickListener(v->{if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();return true;});
-                cell.setOnClickListener(v->{if(!selected.isEmpty()){if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();}else{Intent i=new Intent(MainActivity.this,ViewerActivity.class);i.setData(uri);i.putExtra("photo_path",p.path);startActivity(i);}});
+                cell.setOnClickListener(null);
             }
             int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);cell.setLayoutParams(new GridView.LayoutParams(width,width));return cell;
         }
