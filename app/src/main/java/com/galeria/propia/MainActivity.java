@@ -491,6 +491,24 @@ public class MainActivity extends Activity {
             if(cell.getChildCount()==0){image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
                 label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));}
             image=(ImageView)cell.getChildAt(0);label=(TextView)cell.getChildAt(1);
+            // Keep each grid cell as the single touch target. Prevent the GridView
+            // from stealing a gesture after the child has received ACTION_DOWN.
+            cell.setClickable(true);
+            cell.setFocusable(true);
+            cell.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            image.setClickable(false);
+            image.setFocusable(false);
+            label.setClickable(false);
+            label.setFocusable(false);
+            cell.setOnTouchListener((v,event)->{
+                int action=event.getActionMasked();
+                if(action==MotionEvent.ACTION_DOWN){
+                    if(v.getParent()!=null)v.getParent().requestDisallowInterceptTouchEvent(true);
+                }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                    if(v.getParent()!=null)v.getParent().requestDisallowInterceptTouchEvent(false);
+                }
+                return false;
+            });
             if(folderMode){
                 Folder f=folders.get(pos);label.setVisibility(View.VISIBLE);label.setText(f.displayName+" · "+f.count+"\n"+f.fullPath);label.setMaxLines(2);
                 loadThumb(f.cover,image);
