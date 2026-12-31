@@ -71,7 +71,6 @@ public class MainActivity extends Activity {
     private PhotoAdapter adapter;
     private TextView title,status,photosTab,albumsTab,foldersTab;
     private boolean albumMode=false,folderMode=false,searchMode=false;
-    private volatile boolean catalogLoading=true;
     private String filter="",sort="date";
     private String activeAlbumId=null;
     // Folder navigation is independent from album navigation.
@@ -132,10 +131,8 @@ public class MainActivity extends Activity {
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
         grid=new GridView(this);grid.setBackgroundColor(BLACK);grid.setNumColumns(columns);grid.setVerticalSpacing(2);grid.setHorizontalSpacing(2);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
-        grid.setEnabled(false);
         // Centralize item activation in GridView; ignore taps while the catalog is being replaced.
         grid.setOnItemClickListener((parent, view, position, itemId)->{
-            if(catalogLoading||!grid.isEnabled())return;
             android.util.Log.d("GaleriaPropia","Grid tap mode="+(folderMode?"folders":(albumMode?"albums":"photos"))+" position="+position+" itemId="+itemId);
             if(folderMode){
                 if(position>=0&&position<folders.size())openFolder(folders.get(position));
@@ -274,8 +271,6 @@ public class MainActivity extends Activity {
 
     private void loadPhotos(){
         status.setText("Cargando catálogo…");
-        catalogLoading=true;
-        grid.setEnabled(false);
         adapter.notifyDataSetChanged();
         scanExecutor.execute(()->{
           try{
@@ -354,8 +349,6 @@ public class MainActivity extends Activity {
                 folders.clear();folders.addAll(folderResult);
                 selected.retainAll(photoUris());
                 applySort();rebuildVisiblePhotos();
-                catalogLoading=false;
-                grid.setEnabled(true);
                 updateStatus();adapter.notifyDataSetChanged();
                 android.util.Log.i("GaleriaPropia","Catálogo listo: fotos="+photos.size()+" carpetas="+folders.size());
             });
@@ -363,8 +356,6 @@ public class MainActivity extends Activity {
             android.util.Log.e("GaleriaPropia","Falló la carga del catálogo",scanError);
             main.post(()->{
                 if(isFinishing()||isDestroyed())return;
-                catalogLoading=false;
-                grid.setEnabled(true);
                 status.setText("No se pudo completar la carga. Usa Actualizar para reintentar.");
                 adapter.notifyDataSetChanged();
             });
