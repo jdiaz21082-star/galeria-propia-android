@@ -536,7 +536,7 @@ public class MainActivity extends Activity {
             if(folderMode){
                 Folder folder=folders.get(position);
                 holder.label.setVisibility(View.VISIBLE);
-                holder.label.setText(folder.displayName+" · "+folder.count+"\\n"+folder.fullPath);
+                holder.label.setText(folder.displayName+" · "+folder.count+"\n"+folder.fullPath);
                 holder.label.setMaxLines(2);
                 holder.cell.setBackgroundColor(BLACK);
                 loadThumb(folder.cover,holder.image);
