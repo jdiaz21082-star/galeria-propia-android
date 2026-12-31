@@ -7,8 +7,8 @@ android {
         applicationId = "com.galeria.propia.optimizacion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.8.0-recycler-navigation"
+        versionCode = 17
+        versionName = "0.9.0-gestures-videos-amoled"
     }
 }
 
