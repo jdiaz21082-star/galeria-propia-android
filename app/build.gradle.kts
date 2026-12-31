@@ -7,7 +7,7 @@ android {
         applicationId = "com.galeria.propia.optimizacion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.7.1-navigation-fix"
+        versionCode = 13
+        versionName = "0.7.2-grid-click-fix"
     }
 }
