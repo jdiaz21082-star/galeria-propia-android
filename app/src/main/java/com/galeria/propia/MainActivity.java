@@ -184,7 +184,7 @@ public class MainActivity extends Activity {
     }
     private void updateStatus(){if(status!=null)status.setText(folderMode?folders.size()+" carpetas":(albumMode?albums.size()+" álbumes":(activeAlbumId!=null?visiblePhotos.size()+" fotografías en carpeta":photos.size()+" fotografías"))+(selected.isEmpty()?"":" · "+selected.size()+" seleccionadas"));}
     private void openAlbum(Album album){
-        history.push(new NavState(albumMode,filter,activeAlbumId));
+        history.push(new NavState(albumMode,folderMode,filter,activeAlbumId));
         albumMode=false;filter="";activeAlbumId=album.id;selected.clear();
         rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
     }
@@ -488,7 +488,7 @@ public class MainActivity extends Activity {
             });
         }catch(RejectedExecutionException saturated){pendingThumbs.remove(key);}
     }
-    private void openFolder(Folder folder){history.push(new NavState(folderMode,filter,activeAlbumId));folderMode=false;albumMode=false;filter="";activeAlbumId=folder.id;selected.clear();rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();}
+    private void openFolder(Folder folder){history.push(new NavState(albumMode,folderMode,filter,activeAlbumId));folderMode=false;albumMode=false;filter="";activeAlbumId=folder.id;selected.clear();rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();}
     private static class NavState{final boolean albumMode,folderMode;final String filter,albumId;NavState(boolean a,boolean fm,String f,String id){albumMode=a;folderMode=fm;filter=f;albumId=id;}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,volumeName,path,folderId;final long date,size;Photo(Uri u,String n,long d,long s,String f,String b,String v,String p,String fi){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;volumeName=v;path=p;folderId=fi;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
