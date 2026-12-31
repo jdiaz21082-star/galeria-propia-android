@@ -15,3 +15,9 @@ El acceso parcial de Android 14/15, optimización de miniaturas, visor avanzado,
 
 ## Compilación
 Android Gradle Plugin 8.9.2, compileSdk 35, minSdk 26. No se declara APK compilado ni probado hasta que GitHub Actions termine correctamente.
+
+
+## Versión de pruebas 0.9.0
+
+Rama de trabajo: `interfaz-gestos-videos`. Incluye visor con zoom por doble toque, desplazamiento y navegación lateral; catálogo de videos con apertura mediante reproductor externo; interfaz negro AMOLED con acento rojo.
+La base estable 0.8.0 se conserva en `estable-0.8.0-recycler`.
