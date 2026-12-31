@@ -10,7 +10,8 @@ android {
         versionCode = 16
         versionName = "0.8.0-recycler-navigation"
     }
-    dependencies {
-        implementation("androidx.recyclerview:recyclerview:1.3.2")
-    }
+}
+
+dependencies {
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
 }
