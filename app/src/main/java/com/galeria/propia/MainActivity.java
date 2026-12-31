@@ -29,7 +29,8 @@ import android.view.WindowInsets;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.GridView;
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
@@ -67,7 +68,7 @@ public class MainActivity extends Activity {
     private final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(24*1024*1024){
         @Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}
     };
-    private GridView grid;
+    private RecyclerView grid;
     private PhotoAdapter adapter;
     private TextView title,status,photosTab,albumsTab,foldersTab;
     private boolean albumMode=false,folderMode=false,searchMode=false;
@@ -90,7 +91,7 @@ public class MainActivity extends Activity {
         scaleDetector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             @Override public boolean onScale(ScaleGestureDetector d){
                 int next=columns+(d.getScaleFactor()<1?1:-1);
-                columns=Math.max(2,Math.min(7,next)); grid.setNumColumns(columns); adapter.notifyDataSetChanged(); return true;
+                columns=Math.max(2,Math.min(7,next)); ((GridLayoutManager)grid.getLayoutManager()).setSpanCount(columns); adapter.notifyDataSetChanged(); return true;
             }
         });
         if(hasPermission())loadPhotos(); else requestPermissions(new String[]{permission()},REQUEST);
@@ -129,7 +130,9 @@ public class MainActivity extends Activity {
         photosTab.setOnClickListener(v->setMode(false));albumsTab.setOnClickListener(v->setMode(true));foldersTab.setOnClickListener(v->setFolderMode());root.addView(tabs);
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
-        grid=new GridView(this);grid.setBackgroundColor(BLACK);grid.setNumColumns(columns);grid.setVerticalSpacing(2);grid.setHorizontalSpacing(2);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
+        grid=new RecyclerView(this);grid.setBackgroundColor(BLACK);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
+        grid.setLayoutManager(new GridLayoutManager(this,columns));
+        grid.setItemAnimator(null);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
         grid.setOnTouchListener((v,e)->{scaleDetector.onTouchEvent(e);return false;});
         root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
@@ -366,7 +369,7 @@ public class MainActivity extends Activity {
     }
     private void chooseColumns(){
         String[] opts={"2 columnas","3 columnas","4 columnas","5 columnas","6 columnas","7 columnas"};
-        new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;grid.setNumColumns(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
+        new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;((GridLayoutManager)grid.getLayoutManager()).setSpanCount(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
     }
     private void showSearch(){
         EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Ej.: nombre:foto carpeta:viaje fecha:2026-12-01");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
@@ -481,67 +484,110 @@ public class MainActivity extends Activity {
         if(selected.isEmpty()){Toast.makeText(this,"Mantén pulsada una fotografía para seleccionarla.",Toast.LENGTH_SHORT).show();return;}
         Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("image/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(selected));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir fotografías"));
     }
-    private class PhotoAdapter extends BaseAdapter{
-        @Override public int getCount(){return folderMode?folders.size():(albumMode?albums.size():visiblePhotos.size());}
-        @Override public Object getItem(int pos){return folderMode?folders.get(pos):(albumMode?albums.get(pos):visiblePhotos.get(pos));}
-        @Override public long getItemId(int p){return p;}
-        @Override public View getView(int pos,View convert,ViewGroup parent){
-            FrameLayout cell=convert instanceof FrameLayout?(FrameLayout)convert:new FrameLayout(MainActivity.this);
-            ImageView image;TextView label;
-            if(cell.getChildCount()==0){image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
-                label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));}
-            image=(ImageView)cell.getChildAt(0);label=(TextView)cell.getChildAt(1);
-            // Keep each grid cell as the single touch target. Prevent the GridView
-            // from stealing a gesture after the child has received ACTION_DOWN.
+    /*
+     * RecyclerView adapter: each bound holder is refreshed from the current
+     * model item. Click handlers are replaced on every bind, so recycled
+     * holders cannot retain a previous folder/photo reference.
+     */
+    private class PhotoAdapter extends RecyclerView.Adapter<PhotoAdapter.PhotoHolder>{
+        private static final int TYPE_FOLDER=1, TYPE_ALBUM=2, TYPE_PHOTO=3;
+
+        class PhotoHolder extends RecyclerView.ViewHolder{
+            final FrameLayout cell;
+            final ImageView image;
+            final TextView label;
+            PhotoHolder(FrameLayout root,ImageView photo,TextView caption){
+                super(root);cell=root;image=photo;label=caption;
+            }
+        }
+
+        @Override public int getItemCount(){
+            return folderMode?folders.size():(albumMode?albums.size():visiblePhotos.size());
+        }
+
+        @Override public int getItemViewType(int position){
+            return folderMode?TYPE_FOLDER:(albumMode?TYPE_ALBUM:TYPE_PHOTO);
+        }
+
+        @Override public PhotoHolder onCreateViewHolder(ViewGroup parent,int viewType){
+            FrameLayout cell=new FrameLayout(MainActivity.this);
             cell.setClickable(true);
             cell.setFocusable(true);
-            cell.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            ImageView image=new ImageView(MainActivity.this);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             image.setClickable(false);
             image.setFocusable(false);
+            cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
+            TextView label=text("",11,WHITE);
+            label.setGravity(Gravity.BOTTOM);
+            label.setPadding(8,24,6,7);
+            label.setBackgroundColor(0x88000000);
             label.setClickable(false);
             label.setFocusable(false);
-            cell.setOnTouchListener((v,event)->{
-                int action=event.getActionMasked();
-                if(action==MotionEvent.ACTION_DOWN){
-                    if(v.getParent()!=null)v.getParent().requestDisallowInterceptTouchEvent(true);
-                }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
-                    if(v.getParent()!=null)v.getParent().requestDisallowInterceptTouchEvent(false);
-                }
-                return false;
-            });
+            cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+            int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);
+            RecyclerView.LayoutParams lp=new RecyclerView.LayoutParams(-1,width);
+            lp.setMargins(1,1,1,1);
+            cell.setLayoutParams(lp);
+            return new PhotoHolder(cell,image,label);
+        }
+
+        @Override public void onBindViewHolder(PhotoHolder holder,int position){
             if(folderMode){
-                Folder f=folders.get(pos);label.setVisibility(View.VISIBLE);label.setText(f.displayName+" · "+f.count+"\n"+f.fullPath);label.setMaxLines(2);
-                loadThumb(f.cover,image);
-                cell.setOnClickListener(v->{android.util.Log.d("GaleriaPropia","Open folder "+f.id);openFolder(f);});
-                cell.setOnLongClickListener(null);
+                Folder folder=folders.get(position);
+                holder.label.setVisibility(View.VISIBLE);
+                holder.label.setText(folder.displayName+" · "+folder.count+"\\n"+folder.fullPath);
+                holder.label.setMaxLines(2);
+                holder.cell.setBackgroundColor(BLACK);
+                loadThumb(folder.cover,holder.image);
+                holder.cell.setOnLongClickListener(null);
+                holder.cell.setOnClickListener(v->{
+                    android.util.Log.d("GaleriaPropia","Open folder "+folder.id);
+                    openFolder(folder);
+                });
+                holder.cell.setContentDescription("Abrir carpeta "+folder.displayName);
             }else if(albumMode){
-                Album a=albums.get(pos);label.setVisibility(View.VISIBLE);label.setText(a.name+" · "+a.count);
-                loadThumb(a.cover,image);
-                cell.setOnClickListener(v->{android.util.Log.d("GaleriaPropia","Open album "+a.id);openAlbum(a);});
-                cell.setOnLongClickListener(null);
+                Album album=albums.get(position);
+                holder.label.setVisibility(View.VISIBLE);
+                holder.label.setText(album.name+" · "+album.count);
+                holder.cell.setBackgroundColor(BLACK);
+                loadThumb(album.cover,holder.image);
+                holder.cell.setOnLongClickListener(null);
+                holder.cell.setOnClickListener(v->{
+                    android.util.Log.d("GaleriaPropia","Open album "+album.id);
+                    openAlbum(album);
+                });
+                holder.cell.setContentDescription("Abrir álbum "+album.name);
             }else{
-                Photo p=(Photo)getItem(pos);if(p==null)return cell;Uri uri=p.uri;
-                label.setVisibility(View.GONE);
-                loadThumb(uri,image);
-                cell.setBackgroundColor(selected.contains(uri)?0xff164a46:BLACK);
-                cell.setOnLongClickListener(v->{if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();return true;});
-                cell.setOnClickListener(v->{
+                Photo photo=visiblePhotos.get(position);
+                Uri uri=photo.uri;
+                holder.label.setVisibility(View.GONE);
+                holder.cell.setBackgroundColor(selected.contains(uri)?0xff164a46:BLACK);
+                loadThumb(uri,holder.image);
+                holder.cell.setOnLongClickListener(v->{
+                    if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
+                    updateStatus();
+                    notifyDataSetChanged();
+                    return true;
+                });
+                holder.cell.setOnClickListener(v->{
                     android.util.Log.d("GaleriaPropia","Open photo "+uri);
                     if(!selected.isEmpty()){
                         if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
-                        updateStatus();notifyDataSetChanged();
+                        updateStatus();
+                        notifyDataSetChanged();
                     }else{
                         Intent intent=new Intent(MainActivity.this,ViewerActivity.class);
                         intent.setData(uri);
-                        intent.putExtra("photo_path",p.path);
+                        intent.putExtra("photo_path",photo.path);
                         try{startActivity(intent);}catch(Exception error){
                             android.util.Log.e("GaleriaPropia","No se pudo iniciar el visor para "+uri,error);
                             Toast.makeText(MainActivity.this,"No se pudo abrir el visor. Intenta nuevamente.",Toast.LENGTH_SHORT).show();
                         }
                     }
                 });
+                holder.cell.setContentDescription("Abrir fotografía "+(photo.name==null?"":photo.name));
             }
-            int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);cell.setLayoutParams(new GridView.LayoutParams(width,width));return cell;
         }
     }
     private void loadThumb(Uri uri,ImageView target){
@@ -574,7 +620,13 @@ public class MainActivity extends Activity {
                         }
                     }catch(Exception ignored){}
                 }finally{pendingThumbs.remove(key);}
-                if(bitmap!=null){cache.put(key,bitmap);Bitmap result=bitmap;main.post(()->{if(!isFinishing()&&key.equals(target.getTag()))target.setImageBitmap(result);});}
+                if(bitmap!=null){cache.put(key,bitmap);Bitmap result=bitmap;main.post(()->{
+                    if(isFinishing()||isDestroyed())return;
+                    if(key.equals(target.getTag()))target.setImageBitmap(result);
+                    // A recycled holder may have rebound while this key was pending.
+                    // Rebinding visible holders lets every matching cell read the cache.
+                    if(adapter!=null)adapter.notifyDataSetChanged();
+                });}
             });
         }catch(RejectedExecutionException saturated){pendingThumbs.remove(key);}
     }
