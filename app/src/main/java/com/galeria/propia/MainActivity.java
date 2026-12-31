@@ -153,10 +153,10 @@ public class MainActivity extends Activity {
         updateHeader();
     }
     private void setMode(boolean albumsMode){folderMode=false;navigateTo(albumsMode,"");}
-    private void setFolderMode(){history.push(new NavState(albumMode,filter,activeAlbumId));albumMode=false;folderMode=true;filter="";activeAlbumId=null;selected.clear();updateHeader();adapter.notifyDataSetChanged();}
+    private void setFolderMode(){history.push(new NavState(albumMode,folderMode,filter,activeAlbumId));albumMode=false;folderMode=true;filter="";activeAlbumId=null;selected.clear();updateHeader();adapter.notifyDataSetChanged();}
     private void navigateTo(boolean albumsMode,String newFilter){
         if(this.albumMode!=albumsMode || !this.filter.equals(newFilter)){
-            history.push(new NavState(this.albumMode,this.filter,this.activeAlbumId));
+            history.push(new NavState(this.albumMode,this.folderMode,this.filter,this.activeAlbumId));
         }
         this.albumMode=albumsMode;this.filter=newFilter;this.activeAlbumId=null;selected.clear();
         rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
@@ -166,7 +166,7 @@ public class MainActivity extends Activity {
             selected.clear();adapter.notifyDataSetChanged();updateStatus();return;
         }
         if(!history.isEmpty()){
-            NavState previous=history.pop();albumMode=previous.albumMode;filter=previous.filter;activeAlbumId=previous.albumId;
+            NavState previous=history.pop();albumMode=previous.albumMode;folderMode=previous.folderMode;filter=previous.filter;activeAlbumId=previous.albumId;
             rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();return;
         }
         if(albumMode){albumMode=false;filter="";activeAlbumId=null;rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();return;}
@@ -438,8 +438,6 @@ public class MainActivity extends Activity {
             if(folderMode){
                 Folder f=folders.get(pos);label.setVisibility(View.VISIBLE);label.setText(f.displayName+" · "+f.count+"\n"+f.fullPath);label.setMaxLines(2);
                 loadThumb(f.cover,image);cell.setOnClickListener(v->openFolder(f));cell.setOnLongClickListener(null);
-            }else if(folderMode){
-                Folder f=folders.get(pos);label.setVisibility(View.VISIBLE);label.setText(f.displayName+" · "+f.count+"\n"+f.fullPath);label.setMaxLines(2);loadThumb(f.cover,image);cell.setOnClickListener(v->openFolder(f));cell.setOnLongClickListener(null);
             }else if(albumMode){
                 Album a=albums.get(pos);label.setVisibility(View.VISIBLE);label.setText(a.name+" · "+a.count);
                 loadThumb(a.cover,image);
@@ -491,7 +489,7 @@ public class MainActivity extends Activity {
         }catch(RejectedExecutionException saturated){pendingThumbs.remove(key);}
     }
     private void openFolder(Folder folder){history.push(new NavState(folderMode,filter,activeAlbumId));folderMode=false;albumMode=false;filter="";activeAlbumId=folder.id;selected.clear();rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();}
-    private static class NavState{final boolean albumMode;final String filter,albumId;NavState(boolean a,String f,String id){albumMode=a;filter=f;albumId=id;}}
+    private static class NavState{final boolean albumMode,folderMode;final String filter,albumId;NavState(boolean a,boolean fm,String f,String id){albumMode=a;folderMode=fm;filter=f;albumId=id;}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,volumeName,path,folderId;final long date,size;Photo(Uri u,String n,long d,long s,String f,String b,String v,String p,String fi){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;volumeName=v;path=p;folderId=fi;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
     private static class Folder{final String id,fullPath,displayName;final Uri cover;int count=0;Folder(String i,String p,String n,Uri u){id=i;fullPath=p;displayName=n;cover=u;}}
