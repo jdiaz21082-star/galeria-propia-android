@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private final ArrayList<Photo> photos=new ArrayList<>();
     private final ArrayList<Photo> visiblePhotos=new ArrayList<>();
     private final ArrayList<Album> albums=new ArrayList<>();
+    private final ArrayList<Folder> folders=new ArrayList<>();
     private final HashSet<Uri> selected=new HashSet<>();
     private final ArrayDeque<NavState> history=new ArrayDeque<>();
     private final ExecutorService scanExecutor=Executors.newSingleThreadExecutor();
@@ -68,8 +69,8 @@ public class MainActivity extends Activity {
     };
     private GridView grid;
     private PhotoAdapter adapter;
-    private TextView title,status,photosTab,albumsTab;
-    private boolean albumMode=false,searchMode=false;
+    private TextView title,status,photosTab,albumsTab,foldersTab;
+    private boolean albumMode=false,folderMode=false,searchMode=false;
     private String filter="",sort="date";
     private String activeAlbumId=null;
     private boolean ascending=false;
@@ -120,9 +121,10 @@ public class MainActivity extends Activity {
         root.addView(bar);
         LinearLayout tabs=new LinearLayout(this);tabs.setPadding(12,0,12,0);
         photosTab=text("FOTOGRAFÍAS",16,WHITE);photosTab.setGravity(Gravity.CENTER);photosTab.setPadding(12,12,12,12);
-        albumsTab=text("ÁLBUMES",16,WHITE);albumsTab.setGravity(Gravity.CENTER);albumsTab.setPadding(12,12,12,12);
-        tabs.addView(photosTab,new LinearLayout.LayoutParams(0,56,1));tabs.addView(albumsTab,new LinearLayout.LayoutParams(0,56,1));
-        photosTab.setOnClickListener(v->setMode(false));albumsTab.setOnClickListener(v->setMode(true));root.addView(tabs);
+        albumsTab=text("ÁLBUMES",14,WHITE);albumsTab.setGravity(Gravity.CENTER);albumsTab.setPadding(6,12,6,12);
+        foldersTab=text("CARPETAS",14,WHITE);foldersTab.setGravity(Gravity.CENTER);foldersTab.setPadding(6,12,6,12);
+        tabs.addView(photosTab,new LinearLayout.LayoutParams(0,56,1));tabs.addView(albumsTab,new LinearLayout.LayoutParams(0,56,1));tabs.addView(foldersTab,new LinearLayout.LayoutParams(0,56,1));
+        photosTab.setOnClickListener(v->setMode(false));albumsTab.setOnClickListener(v->setMode(true));foldersTab.setOnClickListener(v->setFolderMode());root.addView(tabs);
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
         grid=new GridView(this);grid.setBackgroundColor(BLACK);grid.setNumColumns(columns);grid.setVerticalSpacing(2);grid.setHorizontalSpacing(2);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
@@ -150,7 +152,8 @@ public class MainActivity extends Activity {
         root.requestApplyInsets();
         updateHeader();
     }
-    private void setMode(boolean albumsMode){navigateTo(albumsMode,"");}
+    private void setMode(boolean albumsMode){folderMode=false;navigateTo(albumsMode,"");}
+    private void setFolderMode(){history.push(new NavState(albumMode,filter,activeAlbumId));albumMode=false;folderMode=true;filter="";activeAlbumId=null;selected.clear();updateHeader();adapter.notifyDataSetChanged();}
     private void navigateTo(boolean albumsMode,String newFilter){
         if(this.albumMode!=albumsMode || !this.filter.equals(newFilter)){
             history.push(new NavState(this.albumMode,this.filter,this.activeAlbumId));
@@ -172,13 +175,14 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
     private void updateHeader(){
-        title.setText(albumMode?"Álbumes":"Galería");
-        photosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);
-        photosTab.setBackgroundColor(albumMode?BLACK:0xff245b56);
+        title.setText(folderMode?"Carpetas":(albumMode?"Álbumes":"Galería"));
+        photosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);foldersTab.setTextColor(WHITE);
+        photosTab.setBackgroundColor(!albumMode&&!folderMode?0xff245b56:BLACK);
         albumsTab.setBackgroundColor(albumMode?0xff245b56:BLACK);
+        foldersTab.setBackgroundColor(folderMode?0xff245b56:BLACK);
         updateStatus();
     }
-    private void updateStatus(){if(status!=null)status.setText(albumMode?albums.size()+" álbumes":(activeAlbumId!=null?visiblePhotos.size()+" fotografías en carpeta":photos.size()+" fotografías")+(selected.isEmpty()?"":" · "+selected.size()+" seleccionadas"));}
+    private void updateStatus(){if(status!=null)status.setText(folderMode?folders.size()+" carpetas":(albumMode?albums.size()+" álbumes":(activeAlbumId!=null?visiblePhotos.size()+" fotografías en carpeta":photos.size()+" fotografías"))+(selected.isEmpty()?"":" · "+selected.size()+" seleccionadas"));}
     private void openAlbum(Album album){
         history.push(new NavState(albumMode,filter,activeAlbumId));
         albumMode=false;filter="";activeAlbumId=album.id;selected.clear();
@@ -187,7 +191,7 @@ public class MainActivity extends Activity {
     private void rebuildVisiblePhotos(){
         visiblePhotos.clear();
         for(Photo p:photos){
-            if(activeAlbumId!=null&&!activeAlbumId.equals(p.bucketId))continue;
+            if(activeAlbumId!=null&&!activeAlbumId.equals(p.bucketId)&&!activeAlbumId.equals(p.folderId))continue;
             if(!filter.isEmpty()&&!matches(p))continue;
             visiblePhotos.add(p);
         }
@@ -199,6 +203,7 @@ public class MainActivity extends Activity {
             ArrayList<Photo> found=new ArrayList<>();
             ArrayList<Album> foundAlbums=new ArrayList<>();
             java.util.LinkedHashMap<String,Album> albumMap=new java.util.LinkedHashMap<>();
+            java.util.LinkedHashMap<String,Folder> folderMap=new java.util.LinkedHashMap<>();
             java.util.Set<String> volumes;
             if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q){
                 try{volumes=MediaStore.getExternalVolumeNames(this);}
@@ -217,7 +222,8 @@ public class MainActivity extends Activity {
                     MediaStore.Images.Media.SIZE,
                     MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
                     MediaStore.Images.Media.BUCKET_ID,
-                    MediaStore.Images.Media.DATA
+                    MediaStore.Images.Media.DATA,
+                    (Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q?MediaStore.MediaColumns.RELATIVE_PATH:MediaStore.Images.Media.DATA)
                 };
                 try(Cursor c=getContentResolver().query(collection,projection,null,null,MediaStore.Images.Media.DATE_ADDED+" DESC")){
                     if(c==null)continue;
@@ -228,6 +234,7 @@ public class MainActivity extends Activity {
                     int bucket=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME);
                     int bid=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID);
                     int data=c.getColumnIndex(MediaStore.Images.Media.DATA);
+                    int rel=c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH);
                     while(c.moveToNext()){
                         String folder=c.getString(bucket);
                         if(folder==null||folder.isEmpty())folder="Otras fotografías";
@@ -236,8 +243,16 @@ public class MainActivity extends Activity {
                         String albumKey=volumeName+"::"+rawBucket;
                         Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));
                         String path=data>=0?c.getString(data):null;
-                        Photo ph=new Photo(uri,c.getString(name),c.getLong(date),c.getLong(size),folder,albumKey,volumeName,path);
+                        String relative=rel>=0?c.getString(rel):null;
+                        if(relative==null||relative.isEmpty()){
+                            if(path!=null){int slash=path.lastIndexOf("/");relative=slash>0?path.substring(0,slash+1):"";}else relative=folder+"/";
+                        }
+                        String folderKey=volumeName+"::"+relative;
+                        Photo ph=new Photo(uri,c.getString(name),c.getLong(date),c.getLong(size),folder,albumKey,volumeName,path,folderKey);
                         found.add(ph);
+                        Folder folderEntry=folderMap.get(folderKey);
+                        if(folderEntry==null){String clean=relative.endsWith("/")?relative.substring(0,relative.length()-1):relative;int slash=clean.lastIndexOf("/");String display=slash>=0?clean.substring(slash+1):clean;if(display.isEmpty())display=folder;folderEntry=new Folder(folderKey,volumeName+" / "+relative,display,uri);folderMap.put(folderKey,folderEntry);}
+                        folderEntry.count++;
                         Album a=albumMap.get(albumKey);
                         if(a==null){a=new Album(albumKey,folder,uri);albumMap.put(albumKey,a);}
                         a.count++;
@@ -247,12 +262,15 @@ public class MainActivity extends Activity {
                 }
             }
             foundAlbums.addAll(albumMap.values());
+            ArrayList<Folder> foundFolders=new ArrayList<>(folderMap.values());
             ArrayList<Photo> result=found;
             ArrayList<Album> albumResult=foundAlbums;
+            ArrayList<Folder> folderResult=foundFolders;
             main.post(()->{
                 if(isFinishing()||isDestroyed())return;
                 photos.clear();photos.addAll(result);
                 albums.clear();albums.addAll(albumResult);
+                folders.clear();folders.addAll(folderResult);
                 selected.retainAll(photoUris());
                 applySort();rebuildVisiblePhotos();updateStatus();adapter.notifyDataSetChanged();
             });
@@ -408,8 +426,8 @@ public class MainActivity extends Activity {
         Intent i=new Intent(Intent.ACTION_SEND_MULTIPLE);i.setType("image/*");i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(selected));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Compartir fotografías"));
     }
     private class PhotoAdapter extends BaseAdapter{
-        @Override public int getCount(){return albumMode?albums.size():visiblePhotos.size();}
-        @Override public Object getItem(int pos){return albumMode?albums.get(pos):visiblePhotos.get(pos);}
+        @Override public int getCount(){return folderMode?folders.size():(albumMode?albums.size():visiblePhotos.size());}
+        @Override public Object getItem(int pos){return folderMode?folders.get(pos):(albumMode?albums.get(pos):visiblePhotos.get(pos));}
         @Override public long getItemId(int p){return p;}
         @Override public View getView(int pos,View convert,ViewGroup parent){
             FrameLayout cell=convert instanceof FrameLayout?(FrameLayout)convert:new FrameLayout(MainActivity.this);
@@ -417,7 +435,12 @@ public class MainActivity extends Activity {
             if(cell.getChildCount()==0){image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
                 label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));}
             image=(ImageView)cell.getChildAt(0);label=(TextView)cell.getChildAt(1);
-            if(albumMode){
+            if(folderMode){
+                Folder f=folders.get(pos);label.setVisibility(View.VISIBLE);label.setText(f.displayName+" · "+f.count+"\n"+f.fullPath);label.setMaxLines(2);
+                loadThumb(f.cover,image);cell.setOnClickListener(v->openFolder(f));cell.setOnLongClickListener(null);
+            }else if(folderMode){
+                Folder f=folders.get(pos);label.setVisibility(View.VISIBLE);label.setText(f.displayName+" · "+f.count+"\n"+f.fullPath);label.setMaxLines(2);loadThumb(f.cover,image);cell.setOnClickListener(v->openFolder(f));cell.setOnLongClickListener(null);
+            }else if(albumMode){
                 Album a=albums.get(pos);label.setVisibility(View.VISIBLE);label.setText(a.name+" · "+a.count);
                 loadThumb(a.cover,image);
                 cell.setOnClickListener(v->openAlbum(a));
@@ -467,7 +490,9 @@ public class MainActivity extends Activity {
             });
         }catch(RejectedExecutionException saturated){pendingThumbs.remove(key);}
     }
+    private void openFolder(Folder folder){history.push(new NavState(folderMode,filter,activeAlbumId));folderMode=false;albumMode=false;filter="";activeAlbumId=folder.id;selected.clear();rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();}
     private static class NavState{final boolean albumMode;final String filter,albumId;NavState(boolean a,String f,String id){albumMode=a;filter=f;albumId=id;}}
-    private static class Photo{final Uri uri;final String name,folder,bucketId,volumeName,path;final long date,size;Photo(Uri u,String n,long d,long s,String f,String b,String v,String p){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;volumeName=v;path=p;}}
+    private static class Photo{final Uri uri;final String name,folder,bucketId,volumeName,path,folderId;final long date,size;Photo(Uri u,String n,long d,long s,String f,String b,String v,String p,String fi){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;volumeName=v;path=p;folderId=fi;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
+    private static class Folder{final String id,fullPath,displayName;final Uri cover;int count=0;Folder(String i,String p,String n,Uri u){id=i;fullPath=p;displayName=n;cover=u;}}
 }
