@@ -196,22 +196,66 @@ public class MainActivity extends Activity {
     private void loadPhotos(){
         status.setText("Cargando fotografías…");
         scanExecutor.execute(()->{
-            ArrayList<Photo> found=new ArrayList<>();ArrayList<Album> foundAlbums=new ArrayList<>();
-            Uri collection=MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-            String[] projection={MediaStore.Images.Media._ID,MediaStore.Images.Media.DISPLAY_NAME,MediaStore.Images.Media.DATE_ADDED,MediaStore.Images.Media.SIZE,MediaStore.Images.Media.BUCKET_DISPLAY_NAME,MediaStore.Images.Media.BUCKET_ID};
-            try(Cursor c=getContentResolver().query(collection,projection,null,null,MediaStore.Images.Media.DATE_ADDED+" DESC")){
-                if(c!=null){int id=c.getColumnIndexOrThrow(MediaStore.Images.Media._ID),name=c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME),date=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED),size=c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE),bucket=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME),bid=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID);
-                    java.util.LinkedHashMap<String,Album> map=new java.util.LinkedHashMap<>();
+            ArrayList<Photo> found=new ArrayList<>();
+            ArrayList<Album> foundAlbums=new ArrayList<>();
+            java.util.LinkedHashMap<String,Album> albumMap=new java.util.LinkedHashMap<>();
+            java.util.Set<String> volumes;
+            if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q){
+                try{volumes=MediaStore.getExternalVolumeNames(this);}
+                catch(Exception e){volumes=java.util.Collections.singleton(MediaStore.VOLUME_EXTERNAL_PRIMARY);}
+            }else{
+                volumes=java.util.Collections.singleton("external");
+            }
+            for(String volumeName:volumes){
+                Uri collection=Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q
+                    ? MediaStore.Images.Media.getContentUri(volumeName)
+                    : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                String[] projection={
+                    MediaStore.Images.Media._ID,
+                    MediaStore.Images.Media.DISPLAY_NAME,
+                    MediaStore.Images.Media.DATE_ADDED,
+                    MediaStore.Images.Media.SIZE,
+                    MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+                    MediaStore.Images.Media.BUCKET_ID,
+                    MediaStore.Images.Media.DATA
+                };
+                try(Cursor c=getContentResolver().query(collection,projection,null,null,MediaStore.Images.Media.DATE_ADDED+" DESC")){
+                    if(c==null)continue;
+                    int id=c.getColumnIndexOrThrow(MediaStore.Images.Media._ID);
+                    int name=c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME);
+                    int date=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED);
+                    int size=c.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE);
+                    int bucket=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME);
+                    int bid=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID);
+                    int data=c.getColumnIndex(MediaStore.Images.Media.DATA);
                     while(c.moveToNext()){
-                        Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));String folder=c.getString(bucket);if(folder==null||folder.isEmpty())folder="Otras fotografías";
-                        String key=c.getString(bid);if(key==null)key=folder;
-                        Photo ph=new Photo(uri,c.getString(name),c.getLong(date),c.getLong(size),folder,key);found.add(ph);
-                        Album a=map.get(key);if(a==null){a=new Album(key,folder,uri);map.put(key,a);}a.count++;
-                    }foundAlbums.addAll(map.values());
+                        String folder=c.getString(bucket);
+                        if(folder==null||folder.isEmpty())folder="Otras fotografías";
+                        String rawBucket=c.getString(bid);
+                        if(rawBucket==null)rawBucket=folder;
+                        String albumKey=volumeName+"::"+rawBucket;
+                        Uri uri=ContentUris.withAppendedId(collection,c.getLong(id));
+                        String path=data>=0?c.getString(data):null;
+                        Photo ph=new Photo(uri,c.getString(name),c.getLong(date),c.getLong(size),folder,albumKey,volumeName,path);
+                        found.add(ph);
+                        Album a=albumMap.get(albumKey);
+                        if(a==null){a=new Album(albumKey,folder,uri);albumMap.put(albumKey,a);}
+                        a.count++;
+                    }
+                }catch(Exception volumeError){
+                    android.util.Log.w("GaleriaPropia","No se pudo consultar el volumen "+volumeName,volumeError);
                 }
-            }catch(Exception e){main.post(()->Toast.makeText(this,"No se pudieron leer las fotografías.",Toast.LENGTH_LONG).show());}
-            ArrayList<Photo> result=found;ArrayList<Album> albumResult=foundAlbums;
-            main.post(()->{photos.clear();photos.addAll(result);albums.clear();albums.addAll(albumResult);selected.retainAll(photoUris());applySort();rebuildVisiblePhotos();updateStatus();adapter.notifyDataSetChanged();});
+            }
+            foundAlbums.addAll(albumMap.values());
+            ArrayList<Photo> result=found;
+            ArrayList<Album> albumResult=foundAlbums;
+            main.post(()->{
+                if(isFinishing()||isDestroyed())return;
+                photos.clear();photos.addAll(result);
+                albums.clear();albums.addAll(albumResult);
+                selected.retainAll(photoUris());
+                applySort();rebuildVisiblePhotos();updateStatus();adapter.notifyDataSetChanged();
+            });
         });
     }
     private HashSet<Uri> photoUris(){HashSet<Uri>s=new HashSet<>();for(Photo p:photos)s.add(p.uri);return s;}
@@ -384,7 +428,7 @@ public class MainActivity extends Activity {
                 loadThumb(uri,image);
                 cell.setBackgroundColor(selected.contains(uri)?0xff164a46:BLACK);
                 cell.setOnLongClickListener(v->{if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();return true;});
-                cell.setOnClickListener(v->{if(!selected.isEmpty()){if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();}else{Intent i=new Intent(MainActivity.this,ViewerActivity.class);i.setData(uri);startActivity(i);}});
+                cell.setOnClickListener(v->{if(!selected.isEmpty()){if(selected.contains(uri))selected.remove(uri);else selected.add(uri);updateStatus();notifyDataSetChanged();}else{Intent i=new Intent(MainActivity.this,ViewerActivity.class);i.setData(uri);i.putExtra("photo_path",p.path);startActivity(i);}});
             }
             int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);cell.setLayoutParams(new GridView.LayoutParams(width,width));return cell;
         }
@@ -400,12 +444,30 @@ public class MainActivity extends Activity {
                 try{
                     if(Build.VERSION.SDK_INT>=29)bitmap=getContentResolver().loadThumbnail(uri,new android.util.Size(192,192),null);
                     else{android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=4;try(java.io.InputStream in=getContentResolver().openInputStream(uri)){bitmap=android.graphics.BitmapFactory.decodeStream(in,null,o);}}
-                }catch(Exception ignored){}finally{pendingThumbs.remove(key);}
+                }catch(Exception first){
+                    try{
+                        android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();
+                        bounds.inJustDecodeBounds=true;
+                        try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
+                            if(in!=null)android.graphics.BitmapFactory.decodeStream(in,null,bounds);
+                        }
+                        if(bounds.outWidth>0&&bounds.outHeight>0){
+                            android.graphics.BitmapFactory.Options opts=new android.graphics.BitmapFactory.Options();
+                            int sample=1;
+                            while((bounds.outWidth/(sample*2)>192||bounds.outHeight/(sample*2)>192)&&sample<32)sample*=2;
+                            opts.inSampleSize=sample;
+                            opts.inPreferredConfig=Bitmap.Config.RGB_565;
+                            try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
+                                if(in!=null)bitmap=android.graphics.BitmapFactory.decodeStream(in,null,opts);
+                            }
+                        }
+                    }catch(Exception ignored){}
+                }finally{pendingThumbs.remove(key);}
                 if(bitmap!=null){cache.put(key,bitmap);Bitmap result=bitmap;main.post(()->{if(!isFinishing()&&key.equals(target.getTag()))target.setImageBitmap(result);});}
             });
         }catch(RejectedExecutionException saturated){pendingThumbs.remove(key);}
     }
     private static class NavState{final boolean albumMode;final String filter,albumId;NavState(boolean a,String f,String id){albumMode=a;filter=f;albumId=id;}}
-    private static class Photo{final Uri uri;final String name,folder,bucketId;final long date,size;Photo(Uri u,String n,long d,long s,String f,String b){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;}}
+    private static class Photo{final Uri uri;final String name,folder,bucketId,volumeName,path;final long date,size;Photo(Uri u,String n,long d,long s,String f,String b,String v,String p){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;volumeName=v;path=p;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
 }
