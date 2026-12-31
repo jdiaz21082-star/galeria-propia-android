@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private PhotoAdapter adapter;
     private TextView title,status,photosTab,albumsTab,foldersTab;
     private boolean albumMode=false,folderMode=false,searchMode=false;
+    private volatile boolean catalogLoading=true;
     private String filter="",sort="date";
     private String activeAlbumId=null;
     // Folder navigation is independent from album navigation.
@@ -131,8 +132,11 @@ public class MainActivity extends Activity {
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
         grid=new GridView(this);grid.setBackgroundColor(BLACK);grid.setNumColumns(columns);grid.setVerticalSpacing(2);grid.setHorizontalSpacing(2);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
-        // Centralize item activation in GridView instead of recycled child views.
+        grid.setEnabled(false);
+        // Centralize item activation in GridView; ignore taps while the catalog is being replaced.
         grid.setOnItemClickListener((parent, view, position, itemId)->{
+            if(catalogLoading||!grid.isEnabled())return;
+            android.util.Log.d("GaleriaPropia","Grid tap mode="+(folderMode?"folders":(albumMode?"albums":"photos"))+" position="+position+" itemId="+itemId);
             if(folderMode){
                 if(position>=0&&position<folders.size())openFolder(folders.get(position));
                 return;
@@ -269,8 +273,12 @@ public class MainActivity extends Activity {
     }
 
     private void loadPhotos(){
-        status.setText("Cargando fotografías…");
+        status.setText("Cargando catálogo…");
+        catalogLoading=true;
+        grid.setEnabled(false);
+        adapter.notifyDataSetChanged();
         scanExecutor.execute(()->{
+          try{
             ArrayList<Photo> found=new ArrayList<>();
             ArrayList<Album> foundAlbums=new ArrayList<>();
             java.util.LinkedHashMap<String,Album> albumMap=new java.util.LinkedHashMap<>();
@@ -334,6 +342,8 @@ public class MainActivity extends Activity {
             }
             foundAlbums.addAll(albumMap.values());
             ArrayList<Folder> foundFolders=new ArrayList<>(folderMap.values());
+            // Stable order prevents the first visible folder from changing between scans.
+            foundFolders.sort(Comparator.comparing((Folder f)->f.fullPath.toLowerCase(Locale.ROOT)));
             ArrayList<Photo> result=found;
             ArrayList<Album> albumResult=foundAlbums;
             ArrayList<Folder> folderResult=foundFolders;
@@ -343,8 +353,22 @@ public class MainActivity extends Activity {
                 albums.clear();albums.addAll(albumResult);
                 folders.clear();folders.addAll(folderResult);
                 selected.retainAll(photoUris());
-                applySort();rebuildVisiblePhotos();updateStatus();adapter.notifyDataSetChanged();
+                applySort();rebuildVisiblePhotos();
+                catalogLoading=false;
+                grid.setEnabled(true);
+                updateStatus();adapter.notifyDataSetChanged();
+                android.util.Log.i("GaleriaPropia","Catálogo listo: fotos="+photos.size()+" carpetas="+folders.size());
             });
+          }catch(Exception scanError){
+            android.util.Log.e("GaleriaPropia","Falló la carga del catálogo",scanError);
+            main.post(()->{
+                if(isFinishing()||isDestroyed())return;
+                catalogLoading=false;
+                grid.setEnabled(true);
+                status.setText("No se pudo completar la carga. Usa Actualizar para reintentar.");
+                adapter.notifyDataSetChanged();
+            });
+          }
         });
     }
     private HashSet<Uri> photoUris(){HashSet<Uri>s=new HashSet<>();for(Photo p:photos)s.add(p.uri);return s;}
@@ -499,13 +523,24 @@ public class MainActivity extends Activity {
     private class PhotoAdapter extends BaseAdapter{
         @Override public int getCount(){return folderMode?folders.size():(albumMode?albums.size():visiblePhotos.size());}
         @Override public Object getItem(int pos){return folderMode?folders.get(pos):(albumMode?albums.get(pos):visiblePhotos.get(pos));}
-        @Override public long getItemId(int p){return p;}
+        @Override public boolean hasStableIds(){return true;}
+        @Override public long getItemId(int p){
+            if(folderMode&&p>=0&&p<folders.size())return folders.get(p).id.hashCode();
+            if(albumMode&&p>=0&&p<albums.size())return albums.get(p).id.hashCode();
+            if(p>=0&&p<visiblePhotos.size())return visiblePhotos.get(p).uri.toString().hashCode();
+            return p;
+        }
         @Override public View getView(int pos,View convert,ViewGroup parent){
             FrameLayout cell=convert instanceof FrameLayout?(FrameLayout)convert:new FrameLayout(MainActivity.this);
             ImageView image;TextView label;
             if(cell.getChildCount()==0){image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
                 label=text("",11,WHITE);label.setGravity(Gravity.BOTTOM);label.setPadding(8,24,6,7);label.setBackgroundColor(0x88000000);cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));}
             image=(ImageView)cell.getChildAt(0);label=(TextView)cell.getChildAt(1);
+            // Children must not consume focus/touch intended for the GridView item listener.
+            cell.setClickable(false);cell.setFocusable(false);
+            cell.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            image.setClickable(false);image.setFocusable(false);
+            label.setClickable(false);label.setFocusable(false);
             if(folderMode){
                 Folder f=folders.get(pos);label.setVisibility(View.VISIBLE);label.setText(f.displayName+" · "+f.count+"\n"+f.fullPath);label.setMaxLines(2);
                 loadThumb(f.cover,image);cell.setOnClickListener(null);cell.setOnLongClickListener(null);
