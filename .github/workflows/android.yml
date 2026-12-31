@@ -1,7 +1,7 @@
 name: Build Android APK
 on:
   push:
-    branches: [ main, optimizacion-base, apertura-carpetas-fotos ]
+    branches: [ main, optimizacion-base, apertura-carpetas-fotos, fix-grid-item-click-0.7.2 ]
   workflow_dispatch:
 permissions:
   contents: read
@@ -44,11 +44,11 @@ jobs:
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='12' versionName='0.7.1-navigation-fix'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='13' versionName='0.7.2-grid-click-fix'"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: galeria-propia-android-0.7.1-navigation-fix
+          name: galeria-propia-android-0.7.2-grid-click-fix
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
