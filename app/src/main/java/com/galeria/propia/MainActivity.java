@@ -327,7 +327,7 @@ public class MainActivity extends Activity {
                     }
                 }catch(Exception videoError){android.util.Log.w("GaleriaPropia","No se pudo consultar el volumen de videos "+volumeName,videoError);}
             }
-            foundAlbums.addAll(albumMap.values);
+            foundAlbums.addAll(albumMap.values());
             ArrayList<Folder> foundFolders=new ArrayList<>(folderMap.values());
             // Stable order prevents the first visible folder from changing between scans.
             foundFolders.sort(Comparator.comparing((Folder f)->f.fullPath.toLowerCase(Locale.ROOT)));
@@ -514,9 +514,9 @@ public class MainActivity extends Activity {
         class PhotoHolder extends RecyclerView.ViewHolder{
             final FrameLayout cell;
             final ImageView image;
-            final TextView label;
-            PhotoHolder(FrameLayout root,ImageView photo,TextView caption){
-                super(root);cell=root;image=photo;label=caption;
+            final TextView label,videoMark;
+            PhotoHolder(FrameLayout root,ImageView photo,TextView caption,TextView mark){
+                super(root);cell=root;image=photo;label=caption;videoMark=mark;
             }
         }
 
@@ -544,16 +544,19 @@ public class MainActivity extends Activity {
             label.setClickable(false);
             label.setFocusable(false);
             cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+            TextView videoMark=text("▶",18,WHITE);videoMark.setGravity(Gravity.CENTER);videoMark.setBackgroundColor(0xaa000000);
+            cell.addView(videoMark,new FrameLayout.LayoutParams(40,40,Gravity.CENTER));
             int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);
             RecyclerView.LayoutParams lp=new RecyclerView.LayoutParams(-1,width);
             lp.setMargins(1,1,1,1);
             cell.setLayoutParams(lp);
-            return new PhotoHolder(cell,image,label);
+            return new PhotoHolder(cell,image,label,videoMark);
         }
 
         @Override public void onBindViewHolder(PhotoHolder holder,int position){
             if(folderMode){
                 Folder folder=folders.get(position);
+                holder.videoMark.setVisibility(View.GONE);
                 holder.label.setVisibility(View.VISIBLE);
                 holder.label.setText(folder.displayName+" · "+folder.count+"\n"+folder.fullPath);
                 holder.label.setMaxLines(2);
@@ -567,6 +570,7 @@ public class MainActivity extends Activity {
                 holder.cell.setContentDescription("Abrir carpeta "+folder.displayName);
             }else if(albumMode){
                 Album album=albums.get(position);
+                holder.videoMark.setVisibility(View.GONE);
                 holder.label.setVisibility(View.VISIBLE);
                 holder.label.setText(album.name+" · "+album.count);
                 holder.cell.setBackgroundColor(BLACK);
@@ -581,7 +585,8 @@ public class MainActivity extends Activity {
                 Photo photo=visiblePhotos.get(position);
                 Uri uri=photo.uri;
                 holder.label.setVisibility(View.GONE);
-                holder.cell.setBackgroundColor(selected.contains(uri)?0xff164a46:BLACK);
+                holder.videoMark.setVisibility(photo.video?View.VISIBLE:View.GONE);
+                holder.cell.setBackgroundColor(selected.contains(uri)?0xffe00000:BLACK);
                 loadThumb(uri,holder.image);
                 holder.cell.setOnLongClickListener(v->{
                     if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
@@ -595,10 +600,18 @@ public class MainActivity extends Activity {
                         if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
                         updateStatus();
                         notifyDataSetChanged();
+                    }else if(photo.video){
+                        Intent videoIntent=new Intent(Intent.ACTION_VIEW);
+                        videoIntent.setDataAndType(uri,"video/*");
+                        videoIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        try{startActivity(Intent.createChooser(videoIntent,"Abrir video con"));}
+                        catch(Exception error){Toast.makeText(MainActivity.this,"No hay un reproductor externo disponible.",Toast.LENGTH_SHORT).show();}
                     }else{
+                        ArrayList<String> viewerItems=new ArrayList<>();int start=0;
+                        for(Photo item:visiblePhotos){if(!item.video){if(item.uri.equals(uri))start=viewerItems.size();viewerItems.add(item.uri.toString());}}
+                        ViewerActivity.setPhotoItems(viewerItems);
                         Intent intent=new Intent(MainActivity.this,ViewerActivity.class);
-                        intent.setData(uri);
-                        intent.putExtra("photo_path",photo.path);
+                        intent.setData(uri);intent.putExtra("photo_path",photo.path);intent.putExtra("photo_index",start);
                         try{startActivity(intent);}catch(Exception error){
                             android.util.Log.e("GaleriaPropia","No se pudo iniciar el visor para "+uri,error);
                             Toast.makeText(MainActivity.this,"No se pudo abrir el visor. Intenta nuevamente.",Toast.LENGTH_SHORT).show();
