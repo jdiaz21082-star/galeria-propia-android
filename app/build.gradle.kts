@@ -4,10 +4,10 @@ android {
     namespace = "com.galeria.propia"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.galeria.propia"
+        applicationId = "com.galeria.propia.optimizacion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.1-optimization"
+        versionCode = 9
+        versionName = "0.6.2-optimization-installable"
     }
 }
