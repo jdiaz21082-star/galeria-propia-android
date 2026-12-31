@@ -87,7 +87,7 @@ public class ViewerActivity extends Activity {
 
     private int sampleSize(int width,int height,int maxW,int maxH){
         int sample=1;
-        while(width/(sample*2)>=maxW && height/(sample*2)>=maxH && sample<16)sample*=2;
+        while((width/(sample*2)>maxW || height/(sample*2)>maxH) && sample<32)sample*=2;
         return sample;
     }
 
