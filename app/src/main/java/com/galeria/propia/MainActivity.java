@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
     private boolean albumMode=false,folderMode=true;
     private int lastPermissionState=0;
     private String filter="",sort="name";
-    private boolean folderAscending=true;
+    private boolean folderAscending=true,albumAscending=true;
     private String activeAlbumId=null;
     // Folder navigation is independent from album navigation.
     private String activeFolderId=null;
@@ -405,7 +405,7 @@ public class MainActivity extends Activity {
             main.post(()->{
                 if(isFinishing()||isDestroyed())return;
                 photos.clear();photos.addAll(result);
-                albums.clear();albums.addAll(albumResult);
+                albums.clear();albums.addAll(albumResult);applyAlbumSort();
                 folders.clear();folders.addAll(folderResult);applyFolderSort();
                 selected.retainAll(photoUris());
                 applySort();rebuildVisiblePhotos();
@@ -458,6 +458,11 @@ public class MainActivity extends Activity {
         Comparator<Folder> comp=Comparator.comparing(f->f.displayName==null?"":f.displayName.toLowerCase(Locale.ROOT));
         if(!folderAscending)comp=comp.reversed();
         Collections.sort(folders,comp);
+    }
+    private void applyAlbumSort(){
+        Comparator<Album> comp=Comparator.comparing(a->a.name==null?"":a.name.toLowerCase(Locale.ROOT));
+        if(!albumAscending)comp=comp.reversed();
+        Collections.sort(albums,comp);
     }
     private void showMainMenu(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
@@ -705,6 +710,13 @@ public class MainActivity extends Activity {
             }).show();
             return;
         }
+        if(albumMode){
+            String[] options={"Nombre (A–Z)","Nombre (Z–A)"};
+            new AlertDialog.Builder(this).setTitle("Ordenar álbumes").setItems(options,(d,w)->{
+                albumAscending=(w==0);applyAlbumSort();adapter.notifyDataSetChanged();
+            }).show();
+            return;
+        }
         String[] options={"Nombre (A–Z)","Nombre (Z–A)","Fecha (más recientes primero)","Fecha (más antiguas primero)","Tamaño (mayor primero)","Tamaño (menor primero)"};
         new AlertDialog.Builder(this).setTitle("Ordenar fotografías").setItems(options,(d,w)->{
             if(w<2){sort="name";ascending=(w==0);}
@@ -898,7 +910,7 @@ public class MainActivity extends Activity {
         Uri chosen=selected.iterator().next();Photo p=null;
         for(Photo item:photos)if(item.uri.equals(chosen)){p=item;break;}
         if(p==null)return;
-        String details="Nombre: "+p.name+"\\nÁlbum: "+p.folder+"\\nFecha: "+DateFormat.getDateTimeInstance().format(new Date(p.date*1000))+"\\nTamaño: "+android.text.format.Formatter.formatShortFileSize(this,p.size);
+        String details="Nombre: "+p.name+"\nÁlbum: "+p.folder+"\nFecha: "+DateFormat.getDateTimeInstance().format(new Date(p.date*1000))+"\nTamaño: "+android.text.format.Formatter.formatShortFileSize(this,p.size);
         new AlertDialog.Builder(this).setTitle("Detalles de fotografía").setMessage(details).setPositiveButton("Cerrar",null).show();
     }
     private void shareSelected(){
