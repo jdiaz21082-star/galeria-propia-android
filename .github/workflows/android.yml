@@ -47,11 +47,11 @@ jobs:
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='25' versionName='0.17.0-otg-external-storage'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='26' versionName='0.17.1-otg-ui-video-fix'"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: galeria-propia-android-0.17.0-otg-external-storage
+          name: galeria-propia-android-0.17.1-otg-ui-video-fix
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
