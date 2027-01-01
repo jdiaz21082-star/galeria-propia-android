@@ -55,6 +55,7 @@ public class ViewerActivity extends Activity {
         image.setScaleType(ImageView.ScaleType.MATRIX);
         root.addView(image,new FrameLayout.LayoutParams(-1,-1));
         progress=new ProgressBar(this);
+        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffa52cff));
         root.addView(progress,new FrameLayout.LayoutParams(-2,-2,android.view.Gravity.CENTER));
         setContentView(root);
 
