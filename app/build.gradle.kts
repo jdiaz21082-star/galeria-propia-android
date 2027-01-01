@@ -10,6 +10,17 @@ android {
         versionCode = 27
         versionName = "0.18.0-otg-native-viewer-performance"
     }
+    buildTypes {
+        debug {
+            // Produce a compact, R8-optimized test APK while retaining debug signing.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
