@@ -343,7 +343,7 @@ public class MainActivity extends Activity {
                     int bucket=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME);
                     int bid=c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID);
                     int data=c.getColumnIndex(MediaStore.Images.Media.DATA);
-                    int rel=c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH);
+                    int rel=Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q?c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH):-1;
                     while(c.moveToNext()){
                         String folder=c.getString(bucket);
                         if(folder==null||folder.isEmpty())folder="Otras fotografías";
@@ -380,7 +380,7 @@ public class MainActivity extends Activity {
                         int id=c.getColumnIndexOrThrow(MediaStore.Video.Media._ID),name=c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME);
                         int date=c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED),size=c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE);
                         int bucket=c.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME),bid=c.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_ID);
-                        int data=c.getColumnIndex(MediaStore.Video.Media.DATA),rel=c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH);
+                        int data=c.getColumnIndex(MediaStore.Video.Media.DATA),rel=Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q?c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH):-1;
                         while(c.moveToNext()){
                             String folder=c.getString(bucket);if(folder==null||folder.isEmpty())folder="Otros videos";
                             String rawBucket=c.getString(bid);if(rawBucket==null)rawBucket=folder;
