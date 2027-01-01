@@ -473,9 +473,8 @@ public class MainActivity extends Activity {
             })
             .setNeutralButton("Mover aquí",(d,w)->transferSelected(DocumentsContract.buildDocumentUriUsingTree(tree,parentId)))
             .setPositiveButton("Copiar aquí",(d,w)->{
-                String previous=pendingTransfer;pendingTransfer="copy";
+                pendingTransfer="copy";
                 transferSelected(DocumentsContract.buildDocumentUriUsingTree(tree,parentId));
-                if("move".equals(previous))pendingTransfer="move";
             })
             .setNegativeButton(parentId.equals(DocumentsContract.getTreeDocumentId(tree))?"Cancelar":"Atrás",(d,w)->{
                 if(!parentId.equals(DocumentsContract.getTreeDocumentId(tree))){
