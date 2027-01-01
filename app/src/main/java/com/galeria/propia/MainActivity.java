@@ -1200,6 +1200,21 @@ public class MainActivity extends Activity {
                             android.util.Log.w("GaleriaPropia","No se pudo extraer fotograma del video "+uri,videoError);
                         }finally{if(retriever!=null)try{retriever.release();}catch(Exception ignored){}}
                     }
+                    // Some MIUI/Android 15 providers reject URI-based extraction.
+                    // Retry through an explicitly opened file descriptor.
+                    if(bitmap==null){
+                        android.media.MediaMetadataRetriever fdRetriever=null;
+                        try(android.os.ParcelFileDescriptor pfd=getContentResolver().openFileDescriptor(uri,"r")){
+                            if(pfd!=null){
+                                fdRetriever=new android.media.MediaMetadataRetriever();
+                                fdRetriever.setDataSource(pfd.getFileDescriptor());
+                                bitmap=fdRetriever.getFrameAtTime(-1L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                                if(bitmap==null)bitmap=fdRetriever.getFrameAtTime(0L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                            }
+                        }catch(Exception fdError){
+                            android.util.Log.w("GaleriaPropia","No se pudo extraer fotograma mediante descriptor "+uri,fdError);
+                        }finally{if(fdRetriever!=null)try{fdRetriever.release();}catch(Exception ignored){}}
+                    }
                     if(bitmap==null){
                         try{
                             long id=ContentUris.parseId(uri);
