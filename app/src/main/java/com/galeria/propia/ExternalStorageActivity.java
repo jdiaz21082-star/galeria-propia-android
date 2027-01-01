@@ -51,6 +51,7 @@ public class ExternalStorageActivity extends Activity {
     private DocumentFile current;
     private Uri externalRoot;
     private boolean busy=false;
+    private boolean pendingMove=false;
     private ProgressBar progress;
 
     @Override public void onCreate(Bundle state){
@@ -117,10 +118,10 @@ public class ExternalStorageActivity extends Activity {
             current=DocumentFile.fromTreeUri(this,uri);if(current!=null)loadDirectory(current);
         }else if(request==PICK_INTERNAL_DEST){
             DocumentFile destination=DocumentFile.fromTreeUri(this,uri);
-            if(destination!=null)transferSelectedTo(destination,false);
+            if(destination!=null)transferSelectedTo(destination,pendingMove);
         }else if(request==PICK_INTERNAL_SOURCE){
             DocumentFile source=DocumentFile.fromTreeUri(this,uri);
-            if(source!=null&&current!=null)transferTree(source,current,false);
+            if(source!=null&&current!=null)transferTree(source,current,pendingMove);
         }
     }
     private void loadDirectory(DocumentFile directory){
@@ -159,15 +160,23 @@ public class ExternalStorageActivity extends Activity {
     private void importSelected(){
         if(current==null){pickExternal();return;}
         if(selected.isEmpty()){Toast.makeText(this,"Selecciona archivos o carpetas para importar.",Toast.LENGTH_SHORT).show();return;}
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(i,PICK_INTERNAL_DEST);
+        new AlertDialog.Builder(this).setTitle("Transferir al teléfono")
+            .setItems(new String[]{"Copiar al teléfono","Mover al teléfono"},(d,which)->{
+                pendingMove=which==1;
+                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(i,PICK_INTERNAL_DEST);
+            }).show();
     }
     private void pickInternalSource(){
         if(current==null){Toast.makeText(this,"Primero conecta una unidad externa.",Toast.LENGTH_SHORT).show();return;}
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(i,PICK_INTERNAL_SOURCE);
+        new AlertDialog.Builder(this).setTitle("Transferir desde el teléfono")
+            .setItems(new String[]{"Copiar carpeta al dispositivo externo","Mover carpeta al dispositivo externo"},(d,which)->{
+                pendingMove=which==1;
+                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(i,PICK_INTERNAL_SOURCE);
+            }).show();
     }
     private void transferSelectedTo(DocumentFile destination,boolean move){
         ArrayList<DocumentFile> sources=new ArrayList<>();for(DocumentFile f:entries)if(selected.contains(f.getUri()))sources.add(f);
