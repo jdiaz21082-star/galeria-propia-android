@@ -7,8 +7,8 @@ android {
         applicationId = "com.galeria.propia.optimizacion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.14.0-folders-only-hide"
+        versionCode = 23
+        versionName = "0.15.0-video-thumbnails"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
