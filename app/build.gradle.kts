@@ -7,8 +7,8 @@ android {
         applicationId = "com.galeria.propia.optimizacion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.13.0-stability-optimization"
+        versionCode = 22
+        versionName = "0.14.0-folders-only-hide"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
