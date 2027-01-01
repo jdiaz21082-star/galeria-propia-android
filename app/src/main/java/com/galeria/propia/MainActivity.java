@@ -1150,10 +1150,6 @@ public class MainActivity extends Activity {
         Photo item=findPhoto(uri);
         loadThumb(uri,target,item==null?null:item.path,item!=null&&item.video);
     }
-    private Photo findPhoto(Uri uri){
-        for(Photo p:photos)if(p.uri.equals(uri))return p;
-        return null;
-    }
     private void loadThumb(Uri uri,ImageView target,String filePath,boolean videoHint){
         String key=uri.toString();
         target.setTag(key);
