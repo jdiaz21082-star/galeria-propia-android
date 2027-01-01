@@ -52,7 +52,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 
 public class MainActivity extends Activity {
-    private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa, ACCENT=0xff333333;
+    private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa, ACCENT=0xffa52cff;
     private final ArrayList<Photo> photos=new ArrayList<>();
     private final ArrayList<Photo> visiblePhotos=new ArrayList<>();
     private final ArrayList<Album> albums=new ArrayList<>();
@@ -165,7 +165,7 @@ public class MainActivity extends Activity {
         LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(16,8,12,8);
         TextView menu=text("☰",27,WHITE);bar.addView(menu,new LinearLayout.LayoutParams(60,60));
         menu.setOnClickListener(v->showMainMenu(menu));
-        title=text("Galería",23,WHITE);bar.addView(title,new LinearLayout.LayoutParams(0,60,1));
+        title=text("ELORIA",23,WHITE);title.setTypeface(null,android.graphics.Typeface.BOLD);bar.addView(title,new LinearLayout.LayoutParams(0,60,1));
         TextView search=text("⌕",30,WHITE);
         LinearLayout.LayoutParams searchLp=new LinearLayout.LayoutParams(56,60);
         searchLp.rightMargin=12;
@@ -178,12 +178,16 @@ public class MainActivity extends Activity {
         more.setGravity(Gravity.CENTER);
         more.setOnClickListener(v->showOptions(more));
         root.addView(bar);
+        View brandLine=new View(this);
+        android.graphics.drawable.GradientDrawable brandGradient=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xffff3f9b,0xffa52cff,0xffff8a00,0xff315bff});
+        brandLine.setBackground(brandGradient);
+        root.addView(brandLine,new LinearLayout.LayoutParams(-1,3));
         // La pantalla principal muestra únicamente CARPETAS; las fotos se abren al entrar en una carpeta.
         folderMode=true;albumMode=false;activeAlbumId=null;activeFolderId=null;
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
         transferProgress=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        transferProgress.setMax(100);transferProgress.setProgress(0);transferProgress.setVisibility(View.GONE);
+        transferProgress.setMax(100);transferProgress.setProgress(0);transferProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));transferProgress.setVisibility(View.GONE);
         transferProgress.setPadding(16,0,16,0);
         root.addView(transferProgress,new LinearLayout.LayoutParams(-1,8));
         grid=new RecyclerView(this);grid.setBackgroundColor(BLACK);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
@@ -278,7 +282,7 @@ public class MainActivity extends Activity {
     private void updateHeader(){
         String folderTitle=null;
         if(activeFolderId!=null){for(Folder f:folders)if(activeFolderId.equals(f.id)){folderTitle=f.displayName;break;}}
-        title.setText(activeFolderId!=null?(folderTitle==null?"Carpeta":folderTitle):"Carpetas");
+        title.setText(activeFolderId!=null?(folderTitle==null?"Carpeta":folderTitle):"ELORIA");
         updateStatus();
     }
     private void updateStatus(){
@@ -616,7 +620,7 @@ public class MainActivity extends Activity {
         String saved=getSharedPreferences(PREFS,MODE_PRIVATE).getString(TRANSFER_TREE_PREF,null);
         if(saved!=null){try{Uri tree=Uri.parse(saved);showInternalDestination(tree,DocumentsContract.getTreeDocumentId(tree));return;}catch(Exception ignored){}}
         new AlertDialog.Builder(this).setTitle("Permiso inicial para DCIM")
-            .setMessage("Para administrar destinos desde Galería Propia, selecciona la carpeta DCIM en la siguiente pantalla de Android. Esta autorización se guarda para las próximas operaciones.")
+            .setMessage("Para administrar destinos desde Eloria Gallery, selecciona la carpeta DCIM en la siguiente pantalla de Android. Esta autorización se guarda para las próximas operaciones.")
             .setPositiveButton("Continuar",(d,w)->{
                 Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
@@ -644,7 +648,7 @@ public class MainActivity extends Activity {
             }
         }catch(Exception e){
             new AlertDialog.Builder(this).setTitle("No se pudo leer la carpeta")
-                .setMessage("Comprueba que DCIM sigue disponible y que Galería Propia conserva el permiso.")
+                .setMessage("Comprueba que DCIM sigue disponible y que Eloria Gallery conserva el permiso.")
                 .setPositiveButton("Volver a autorizar",(d,w)->{
                     getSharedPreferences(PREFS,MODE_PRIVATE).edit().remove(TRANSFER_TREE_PREF).apply();
                     pickTransferDestination(pendingTransfer);
@@ -973,7 +977,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this,"Carpeta restaurada. Android volverá a indexar sus fotografías.",Toast.LENGTH_LONG).show();loadPhotos();
         }catch(Exception e){Toast.makeText(this,"No se pudo restaurar la carpeta. Revisa los permisos.",Toast.LENGTH_LONG).show();}
     }
-    private void about(){new AlertDialog.Builder(this).setTitle("Galería Propia").setMessage("Galería fotográfica local · Organizador en desarrollo\nInterfaz negro puro y carga optimizada de miniaturas.").setPositiveButton("Cerrar",null).show();}
+    private void about(){new AlertDialog.Builder(this).setTitle("ELORIA GALLERY").setMessage("ELORIA GALLERY · Tu espacio personal para fotos y recuerdos.\nInterfaz negro puro con identidad multicolor.").setPositiveButton("Cerrar",null).show();}
     private void selectAll(){selected.clear();for(Photo p:visiblePhotos)selected.add(p.uri);adapter.notifyDataSetChanged();updateStatus();}
     private class SelectionDragListener implements RecyclerView.OnItemTouchListener{
         private final android.view.GestureDetector detector=new android.view.GestureDetector(MainActivity.this,new android.view.GestureDetector.SimpleOnGestureListener(){
