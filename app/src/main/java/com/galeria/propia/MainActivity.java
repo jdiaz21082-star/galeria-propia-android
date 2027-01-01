@@ -73,7 +73,8 @@ public class MainActivity extends Activity {
     private PhotoAdapter adapter;
     private TextView title,status,photosTab,albumsTab,foldersTab;
     private boolean albumMode=false,folderMode=true,searchMode=false;
-    private String filter="",sort="date";
+    private String filter="",sort="name";
+    private boolean folderAscending=true;
     private String activeAlbumId=null;
     // Folder navigation is independent from album navigation.
     private String activeFolderId=null;
@@ -339,7 +340,7 @@ public class MainActivity extends Activity {
             foundAlbums.addAll(albumMap.values());
             ArrayList<Folder> foundFolders=new ArrayList<>(folderMap.values());
             // Stable order prevents the first visible folder from changing between scans.
-            foundFolders.sort(Comparator.comparing((Folder f)->f.fullPath.toLowerCase(Locale.ROOT)));
+            foundFolders.sort(Comparator.comparing((Folder f)->f.displayName.toLowerCase(Locale.ROOT)));
             ArrayList<Photo> result=found;
             ArrayList<Album> albumResult=foundAlbums;
             ArrayList<Folder> folderResult=foundFolders;
@@ -369,7 +370,14 @@ public class MainActivity extends Activity {
         if("name".equals(sort))comp=Comparator.comparing(p->p.name==null?"":p.name.toLowerCase(Locale.ROOT));
         else if("size".equals(sort))comp=Comparator.comparingLong(p->p.size);
         else comp=Comparator.comparingLong(p->p.date);
-        if(!ascending)comp=comp.reversed();Collections.sort(photos,comp);rebuildVisiblePhotos();
+        if(!ascending)comp=comp.reversed();
+        Collections.sort(photos,comp);
+        rebuildVisiblePhotos();
+    }
+    private void applyFolderSort(){
+        Comparator<Folder> comp=Comparator.comparing(f->f.displayName==null?"":f.displayName.toLowerCase(Locale.ROOT));
+        if(!folderAscending)comp=comp.reversed();
+        Collections.sort(folders,comp);
     }
     private void showMainMenu(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
@@ -529,8 +537,20 @@ public class MainActivity extends Activity {
         pendingTransferUris.clear();pendingTransfer="";
     }
     private void showSort(View anchor){
-        String[] options={"Fecha (más recientes primero)","Fecha (más antiguas primero)","Nombre (A–Z)","Tamaño"};
-        new AlertDialog.Builder(this).setTitle("Ordenar fotografías").setItems(options,(d,w)->{if(w<2){sort="date";ascending=w==1;}else if(w==2){sort="name";ascending=true;}else{sort="size";ascending=false;}applySort();adapter.notifyDataSetChanged();}).show();
+        if(folderMode){
+            String[] options={"Nombre (A–Z)","Nombre (Z–A)"};
+            new AlertDialog.Builder(this).setTitle("Ordenar carpetas").setItems(options,(d,w)->{
+                folderAscending=(w==0);applyFolderSort();adapter.notifyDataSetChanged();
+            }).show();
+            return;
+        }
+        String[] options={"Nombre (A–Z)","Nombre (Z–A)","Fecha (más recientes primero)","Fecha (más antiguas primero)","Tamaño (mayor primero)","Tamaño (menor primero)"};
+        new AlertDialog.Builder(this).setTitle("Ordenar fotografías").setItems(options,(d,w)->{
+            if(w<2){sort="name";ascending=(w==0);}
+            else if(w<4){sort="date";ascending=(w==3);}
+            else{sort="size";ascending=(w==5);}
+            applySort();adapter.notifyDataSetChanged();
+        }).show();
     }
     private void chooseColumns(){
         String[] opts={"2 columnas","3 columnas","4 columnas","5 columnas","6 columnas","7 columnas"};
