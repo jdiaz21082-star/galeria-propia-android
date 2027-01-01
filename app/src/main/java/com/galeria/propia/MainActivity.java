@@ -168,10 +168,17 @@ public class MainActivity extends Activity {
         more.setOnClickListener(v->showOptions(more));
         root.addView(bar);
         LinearLayout tabs=new LinearLayout(this);tabs.setPadding(12,0,12,0);
-        photosTab=text("FOTOGRAFÍAS",16,WHITE);photosTab.setGravity(Gravity.CENTER);photosTab.setPadding(12,12,12,12);
-        albumsTab=text("ÁLBUMES",14,WHITE);albumsTab.setGravity(Gravity.CENTER);albumsTab.setPadding(6,12,6,12);
-        foldersTab=text("CARPETAS",14,WHITE);foldersTab.setGravity(Gravity.CENTER);foldersTab.setPadding(6,12,6,12);
-        foldersTab.setTextSize(16);foldersTab.setPadding(20,16,20,16);tabs.addView(foldersTab,new LinearLayout.LayoutParams(-1,64));foldersTab.setOnClickListener(v->setFolderMode());root.addView(tabs);
+        photosTab=text("FOTOGRAFÍAS",14,WHITE);photosTab.setGravity(Gravity.CENTER);photosTab.setPadding(4,12,4,12);
+        albumsTab=text("ÁLBUMES",14,WHITE);albumsTab.setGravity(Gravity.CENTER);albumsTab.setPadding(4,12,4,12);
+        foldersTab=text("CARPETAS",14,WHITE);foldersTab.setGravity(Gravity.CENTER);foldersTab.setPadding(4,12,4,12);
+        LinearLayout.LayoutParams tabLp=new LinearLayout.LayoutParams(0,64,1f);
+        tabs.addView(photosTab,new LinearLayout.LayoutParams(tabLp));
+        tabs.addView(albumsTab,new LinearLayout.LayoutParams(tabLp));
+        tabs.addView(foldersTab,new LinearLayout.LayoutParams(tabLp));
+        photosTab.setOnClickListener(v->setMode(false));
+        albumsTab.setOnClickListener(v->setMode(true));
+        foldersTab.setOnClickListener(v->setFolderMode());
+        root.addView(tabs);
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
         grid=new RecyclerView(this);grid.setBackgroundColor(BLACK);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
@@ -259,7 +266,12 @@ public class MainActivity extends Activity {
         if(activeFolderId!=null){for(Folder f:folders)if(activeFolderId.equals(f.id)){folderTitle=f.displayName;break;}}
         title.setText(activeFolderId!=null?(folderTitle==null?"Carpeta":folderTitle):(folderMode?"Carpetas":(albumMode?"Álbumes":"Galería")));
         photosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);foldersTab.setTextColor(WHITE);
-        photosTab.setBackgroundColor(BLACK);albumsTab.setBackgroundColor(BLACK);foldersTab.setBackgroundColor(0xff333333);
+        boolean photosActive=!folderMode&&!albumMode&&activeAlbumId==null&&activeFolderId==null;
+        boolean albumsActive=albumMode||activeAlbumId!=null;
+        boolean foldersActive=folderMode||activeFolderId!=null;
+        photosTab.setBackgroundColor(photosActive?0xff333333:BLACK);
+        albumsTab.setBackgroundColor(albumsActive?0xff333333:BLACK);
+        foldersTab.setBackgroundColor(foldersActive?0xff333333:BLACK);
         updateStatus();
     }
     private void updateStatus(){
