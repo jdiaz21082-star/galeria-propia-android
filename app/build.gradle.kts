@@ -10,6 +10,10 @@ android {
         versionCode = 21
         versionName = "0.13.0-stability-optimization"
     }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
 }
 
 dependencies {
