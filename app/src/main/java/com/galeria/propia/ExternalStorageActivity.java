@@ -109,6 +109,12 @@ public class ExternalStorageActivity extends Activity {
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);return t;
     }
     private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
+    private android.graphics.drawable.LayerDrawable eloriaProgressDrawable(){
+        android.graphics.drawable.GradientDrawable track=new android.graphics.drawable.GradientDrawable();track.setColor(0xff242424);track.setCornerRadius(dp(3));
+        android.graphics.drawable.GradientDrawable fill=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xffff3f9b,0xffa52cff,0xffff8a00,0xff315bff});fill.setCornerRadius(dp(3));
+        android.graphics.drawable.LayerDrawable layers=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{track,new android.graphics.drawable.ClipDrawable(fill,Gravity.LEFT,android.graphics.drawable.ClipDrawable.HORIZONTAL)});
+        layers.setId(0,android.R.id.background);layers.setId(1,android.R.id.progress);return layers;
+    }
     private Button button(String s){
         Button b=new Button(this);
         b.setText(s);b.setTextColor(WHITE);b.setAllCaps(false);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff202020));
@@ -133,7 +139,7 @@ public class ExternalStorageActivity extends Activity {
         Button exportBtn=button("Exportar");LinearLayout.LayoutParams exportParams=new LinearLayout.LayoutParams(0,dp(68),1f);exportParams.setMargins(dp(3),0,dp(3),0);actions.addView(exportBtn,exportParams);exportBtn.setOnClickListener(v->pickInternalSource());
         root.addView(actions);
         status=label("Conecta una memoria USB o selecciona una unidad.",12,MUTED);status.setPadding(14,5,14,5);root.addView(status);
-        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));progress.setVisibility(View.GONE);root.addView(progress,new LinearLayout.LayoutParams(-1,4));
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressDrawable(eloriaProgressDrawable());progress.setMax(100);progress.setVisibility(View.GONE);root.addView(progress,new LinearLayout.LayoutParams(-1,4));
         grid=new RecyclerView(this);grid.setBackgroundColor(BLACK);grid.setPadding(3,3,3,3);grid.setClipToPadding(false);grid.setLayoutManager(new GridLayoutManager(this,2));grid.setItemAnimator(null);
         adapter=new EntryAdapter();grid.setAdapter(adapter);grid.addOnScrollListener(new RecyclerView.OnScrollListener(){@Override public void onScrollStateChanged(RecyclerView recyclerView,int newState){if(newState==RecyclerView.SCROLL_STATE_IDLE&&adapter.getItemCount()>0){int first=((GridLayoutManager)grid.getLayoutManager()).findFirstVisibleItemPosition();int last=((GridLayoutManager)grid.getLayoutManager()).findLastVisibleItemPosition();if(first>=0&&last>=first)adapter.notifyItemRangeChanged(first,last-first+1);}}});root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
@@ -236,7 +242,7 @@ public class ExternalStorageActivity extends Activity {
             }).show();
     }
     private void transferUrisToExternal(List<Uri> sources,DocumentFile destination,boolean move){
-        if(busy)return;busy=true;progress.setVisibility(View.VISIBLE);progress.setIndeterminate(true);status.setText("Transfiriendo archivos seleccionados…");
+        if(busy)return;busy=true;progress.setIndeterminate(false);progress.setMax(Math.max(1,sources.size()));progress.setProgress(0);progress.setVisibility(View.VISIBLE);status.setText("Transfiriendo archivos seleccionados…");
         io.execute(()->{
             int copied=0;String problem=null;
             try{
@@ -249,6 +255,7 @@ public class ExternalStorageActivity extends Activity {
                         byte[] buffer=new byte[1024*1024];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);out.flush();
                     }
                     copied++;
+                    final int copiedNow=copied;main.post(()->{progress.setProgress(copiedNow);status.setText("Transfiriendo "+copiedNow+" de "+sources.size()+" archivo(s)…");});
                     if(move&&!DocumentsContract.deleteDocument(getContentResolver(),uri))throw new java.io.IOException("Se copió "+name+", pero Android no permitió eliminar el original.");
                 }
             }catch(Exception e){problem=e.getMessage();}
