@@ -46,12 +46,13 @@ jobs:
       - name: Verify APK package and signature
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='30' versionName='0.20.0-eloria'"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signature.txt
+          grep -F "Signer #1 certificate SHA-256 digest: 97a72537ef50cda9e30061484d1c8ec4f6a0af871daf21bdc32881e3a332bc5c" /tmp/apk-signature.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='31' versionName='0.21.0-eloria'"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: eloria-gallery-0.20.0
+          name: eloria-gallery-0.21.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
