@@ -182,7 +182,7 @@ public class MainActivity extends Activity {
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
         grid=new RecyclerView(this);grid.setBackgroundColor(BLACK);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
-        grid.setLayoutManager(new GridLayoutManager(this,columns));
+        grid.setLayoutManager(new GridLayoutManager(this,folderMode?2:columns));
         grid.setItemAnimator(null);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
         grid.setOnTouchListener((v,e)->{scaleDetector.onTouchEvent(e);return false;});
@@ -213,6 +213,7 @@ public class MainActivity extends Activity {
         history.clear();
         folderMode=false;
         activeFolderId=null;
+        ((GridLayoutManager)grid.getLayoutManager()).setSpanCount(columns);
         navigateTo(albumsMode,"");
     }
     private void setFolderMode(){
@@ -604,6 +605,10 @@ public class MainActivity extends Activity {
         }).show();
     }
     private void chooseColumns(){
+        if(folderMode){
+            Toast.makeText(this,"Las carpetas mantienen una cuadrícula fija de 2 columnas.",Toast.LENGTH_SHORT).show();
+            return;
+        }
         String[] opts={"2 columnas","3 columnas","4 columnas","5 columnas","6 columnas","7 columnas"};
         new AlertDialog.Builder(this).setTitle("Tamaño de miniaturas").setSingleChoiceItems(opts,columns-2,(d,w)->{columns=w+2;((GridLayoutManager)grid.getLayoutManager()).setSpanCount(columns);adapter.notifyDataSetChanged();d.dismiss();}).setNegativeButton("Cancelar",null).show();
     }
