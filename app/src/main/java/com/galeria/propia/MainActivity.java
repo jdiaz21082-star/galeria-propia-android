@@ -625,7 +625,7 @@ public class MainActivity extends Activity {
             cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
             TextView videoMark=text("▶",18,WHITE);videoMark.setGravity(Gravity.CENTER);videoMark.setBackgroundColor(0xaa000000);
             cell.addView(videoMark,new FrameLayout.LayoutParams(40,40,Gravity.CENTER));
-            TextView selection=text("✓",20,BLACK);selection.setGravity(Gravity.CENTER);selection.setTypeface(null,android.graphics.Typeface.BOLD);selection.setBackground(android.graphics.drawable.GradientDrawable());
+            TextView selection=text("✓",20,BLACK);selection.setGravity(Gravity.CENTER);selection.setTypeface(null,android.graphics.Typeface.BOLD);selection.setBackground(new android.graphics.drawable.GradientDrawable());
             android.graphics.drawable.GradientDrawable checkBg=(android.graphics.drawable.GradientDrawable)selection.getBackground();checkBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);checkBg.setColor(WHITE);checkBg.setStroke(2,0xff777777);selection.setVisibility(View.GONE);
             FrameLayout.LayoutParams checkLp=new FrameLayout.LayoutParams(34,34,Gravity.TOP|Gravity.RIGHT);checkLp.setMargins(0,6,6,0);cell.addView(selection,checkLp);
             int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);
