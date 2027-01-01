@@ -1229,6 +1229,7 @@ public class MainActivity extends Activity {
                     }
                 }
                 Bitmap result=bitmap;
+                final boolean videoResult=isVideo;
                 main.post(()->{
                     if(result!=null&&!isFinishing()&&!isDestroyed()){
                         cache.put(key,result);
@@ -1238,7 +1239,7 @@ public class MainActivity extends Activity {
                             if(imageView!=null&&key.equals(imageView.getTag()))imageView.setImageBitmap(result);
                         }
                     }else if(result==null){
-                        android.util.Log.w("GaleriaPropia","Miniatura no disponible para "+uri+" (video="+isVideo+")");
+                        android.util.Log.w("GaleriaPropia","Miniatura no disponible para "+uri+" (video="+videoResult+")");
                     }
                     thumbnailTargets.remove(key);pendingThumbs.remove(key);
                 });
