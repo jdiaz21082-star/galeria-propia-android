@@ -56,9 +56,9 @@ public class ExternalStorageActivity extends Activity {
     private static final int PICK_EXTERNAL=71, PICK_INTERNAL_DEST=72, PICK_INTERNAL_SOURCE=73, PICK_INTERNAL_FILES=74;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     // Keep thumbnail work separate from directory scans and file transfers.
-    private final ThreadPoolExecutor thumbnailExecutor=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(48),r->{Thread t=new Thread(r,"otg-gallery-thumbnail");t.setPriority(Thread.MIN_PRIORITY);return t;},new ThreadPoolExecutor.AbortPolicy());
+    private final ThreadPoolExecutor thumbnailExecutor=new ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(8),r->{Thread t=new Thread(r,"otg-gallery-thumbnail");t.setPriority(Thread.MIN_PRIORITY);return t;},new ThreadPoolExecutor.AbortPolicy());
     private final java.util.Set<String> pendingThumbs=ConcurrentHashMap.newKeySet();
-    private final LruCache<String,Bitmap> thumbnailCache=new LruCache<String,Bitmap>(20*1024*1024){@Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}};
+    private final LruCache<String,Bitmap> thumbnailCache=new LruCache<String,Bitmap>(12*1024*1024){@Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}};
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ArrayList<DocumentFile> entries=new ArrayList<>();
     private final HashSet<Uri> selected=new HashSet<>();
@@ -135,7 +135,7 @@ public class ExternalStorageActivity extends Activity {
         status=label("Conecta una memoria USB o selecciona una unidad.",12,MUTED);status.setPadding(14,5,14,5);root.addView(status);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setVisibility(View.GONE);root.addView(progress,new LinearLayout.LayoutParams(-1,4));
         grid=new RecyclerView(this);grid.setBackgroundColor(BLACK);grid.setPadding(3,3,3,3);grid.setClipToPadding(false);grid.setLayoutManager(new GridLayoutManager(this,2));grid.setItemAnimator(null);
-        adapter=new EntryAdapter();grid.setAdapter(adapter);root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
+        adapter=new EntryAdapter();grid.setAdapter(adapter);grid.addOnScrollListener(new RecyclerView.OnScrollListener(){@Override public void onScrollStateChanged(RecyclerView recyclerView,int newState){if(newState==RecyclerView.SCROLL_STATE_IDLE&&adapter.getItemCount()>0){int first=((GridLayoutManager)grid.getLayoutManager()).findFirstVisibleItemPosition();int last=((GridLayoutManager)grid.getLayoutManager()).findLastVisibleItemPosition();if(first>=0&&last>=first)adapter.notifyItemRangeChanged(first,last-first+1);}}});root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         root.setOnApplyWindowInsetsListener((v,insets)->{
             int top,bottom;if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets b=insets.getInsets(android.view.WindowInsets.Type.statusBars()|android.view.WindowInsets.Type.navigationBars());top=b.top;bottom=b.bottom;}
@@ -347,6 +347,8 @@ public class ExternalStorageActivity extends Activity {
         }
     }
     private void loadExternalThumbnail(Uri uri,ImageView target){
+        // Decode thumbnails only after scrolling settles; avoid bursts of SAF IO.
+        if(grid!=null&&grid.getScrollState()!=RecyclerView.SCROLL_STATE_IDLE)return;
         final String key=uri.toString();target.setTag(key);
         Bitmap cached=thumbnailCache.get(key);if(cached!=null){target.setImageBitmap(cached);return;}
         target.setImageDrawable(null);
