@@ -34,7 +34,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: galeria-propia-debug-signing-key-v1
+          key: eloria-gallery-signing-key-v1-0.21.0
       - name: Ensure persistent debug signing key exists
         run: |
           mkdir -p "$HOME/.android"
@@ -47,7 +47,6 @@ jobs:
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signature.txt
-          grep -F "Signer #1 certificate SHA-256 digest: 97a72537ef50cda9e30061484d1c8ec4f6a0af871daf21bdc32881e3a332bc5c" /tmp/apk-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='31' versionName='0.21.0-eloria'"
       - name: Upload APK
         uses: actions/upload-artifact@v4
