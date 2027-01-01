@@ -58,6 +58,9 @@ public class MainActivity extends Activity {
     private final ArrayList<Album> albums=new ArrayList<>();
     private final ArrayList<Folder> folders=new ArrayList<>();
     private final HashSet<Uri> selected=new HashSet<>();
+    private final HashSet<String> selectedFolderIds=new HashSet<>();
+    private final ArrayList<String> pendingHideFolderIds=new ArrayList<>();
+    private int pendingHideIndex=0;
     private final ArrayDeque<NavState> history=new ArrayDeque<>();
     private final ExecutorService scanExecutor=Executors.newSingleThreadExecutor();
     private final ExecutorService transferExecutor=Executors.newSingleThreadExecutor();
@@ -170,18 +173,8 @@ public class MainActivity extends Activity {
         more.setGravity(Gravity.CENTER);
         more.setOnClickListener(v->showOptions(more));
         root.addView(bar);
-        LinearLayout tabs=new LinearLayout(this);tabs.setPadding(12,0,12,0);
-        photosTab=text("FOTOGRAFÍAS",14,WHITE);photosTab.setGravity(Gravity.CENTER);photosTab.setPadding(4,12,4,12);
-        albumsTab=text("ÁLBUMES",14,WHITE);albumsTab.setGravity(Gravity.CENTER);albumsTab.setPadding(4,12,4,12);
-        foldersTab=text("CARPETAS",14,WHITE);foldersTab.setGravity(Gravity.CENTER);foldersTab.setPadding(4,12,4,12);
-        LinearLayout.LayoutParams tabLp=new LinearLayout.LayoutParams(0,64,1f);
-        tabs.addView(photosTab,new LinearLayout.LayoutParams(tabLp));
-        tabs.addView(albumsTab,new LinearLayout.LayoutParams(tabLp));
-        tabs.addView(foldersTab,new LinearLayout.LayoutParams(tabLp));
-        photosTab.setOnClickListener(v->setMode(false));
-        albumsTab.setOnClickListener(v->setMode(true));
-        foldersTab.setOnClickListener(v->setFolderMode());
-        root.addView(tabs);
+        // La pantalla principal muestra únicamente CARPETAS; las fotos se abren al entrar en una carpeta.
+        folderMode=true;albumMode=false;activeAlbumId=null;activeFolderId=null;
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
         grid=new RecyclerView(this);grid.setBackgroundColor(BLACK);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
@@ -477,7 +470,11 @@ public class MainActivity extends Activity {
     private void showOptions(View anchor){
         if(transferRunning||transferAwaitingDelete){Toast.makeText(this,"Espera a que termine la transferencia actual.",Toast.LENGTH_SHORT).show();return;}
         PopupMenu pm=new PopupMenu(this,anchor);
-        if(!selected.isEmpty()){
+        if(folderMode&&!selectedFolderIds.isEmpty()){
+            pm.getMenu().add("Ocultar carpetas seleccionadas ("+selectedFolderIds.size()+")").setOnMenuItemClickListener(i->{beginHideSelectedFolders();return true;});
+            pm.getMenu().add("Seleccionar todas las carpetas").setOnMenuItemClickListener(i->{selectedFolderIds.clear();for(Folder folder:folders)selectedFolderIds.add(folder.id);adapter.notifyDataSetChanged();updateStatus();return true;});
+            pm.getMenu().add("Cancelar selección").setOnMenuItemClickListener(i->{selectedFolderIds.clear();adapter.notifyDataSetChanged();updateStatus();return true;});
+        }else if(!selected.isEmpty()){
             pm.getMenu().add("Mover a…").setOnMenuItemClickListener(i->{pickTransferDestination("move");return true;});
             pm.getMenu().add("Copiar a…").setOnMenuItemClickListener(i->{pickTransferDestination("copy");return true;});
             pm.getMenu().add("Renombrar").setOnMenuItemClickListener(i->{renameSelected();return true;});
@@ -489,8 +486,8 @@ public class MainActivity extends Activity {
         }else{
             if(!folderMode&&!albumMode)pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
             pm.getMenu().add("Ordenar").setOnMenuItemClickListener(i->{showSort(anchor);return true;});
-            pm.getMenu().add("Ocultar carpeta…").setOnMenuItemClickListener(i->{chooseFolderToHide();return true;});
-            pm.getMenu().add("Mostrar carpetas ocultas").setOnMenuItemClickListener(i->{showHiddenFolders();return true;});
+            if(folderMode)pm.getMenu().add("Mostrar carpetas ocultas").setOnMenuItemClickListener(i->{showHiddenFolders();return true;});
+            else pm.getMenu().add("Ocultar carpeta…").setOnMenuItemClickListener(i->{chooseFolderToHide();return true;});
             pm.getMenu().add("Actualizar").setOnMenuItemClickListener(i->{loadPhotos();return true;});
         }
         pm.show();
@@ -767,12 +764,55 @@ public class MainActivity extends Activity {
     }
     private void chooseFolderToHide(){
         new AlertDialog.Builder(this).setTitle("Ocultar carpeta")
-            .setMessage("Selecciona la carpeta de fotografías que deseas ocultar. Android pedirá autorización para crear el archivo .nomedia dentro de ella.")
-            .setPositiveButton("Elegir carpeta",(d,w)->{
-                Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                startActivityForResult(intent,HIDE_FOLDER_REQUEST);
-            }).setNegativeButton("Cancelar",null).show();
+            .setMessage("Selecciona la carpeta que deseas ocultar. Android solicitará autorización para colocar .nomedia.")
+            .setPositiveButton("Elegir carpeta",(d,w)->launchHideFolderPicker("la carpeta"))
+            .setNegativeButton("Cancelar",null).show();
+    }
+    private void beginHideSelectedFolders(){
+        pendingHideFolderIds.clear();pendingHideFolderIds.addAll(selectedFolderIds);pendingHideIndex=0;
+        if(pendingHideFolderIds.isEmpty())return;
+        selectedFolderIds.clear();adapter.notifyDataSetChanged();launchNextHideFolder();
+    }
+    private void launchNextHideFolder(){
+        if(pendingHideIndex>=pendingHideFolderIds.size()){
+            pendingHideFolderIds.clear();pendingHideIndex=0;loadPhotos();
+            Toast.makeText(this,"Proceso de ocultación terminado.",Toast.LENGTH_LONG).show();return;
+        }
+        String name="carpeta",id=pendingHideFolderIds.get(pendingHideIndex);
+        for(Folder folder:folders)if(folder.id.equals(id)){name=folder.displayName;break;}
+        launchHideFolderPicker(name);
+    }
+    private void launchHideFolderPicker(String name){
+        Toast.makeText(this,"Selecciona en Android: "+name,Toast.LENGTH_LONG).show();
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent,HIDE_FOLDER_REQUEST);
+    }
+    private void applyHiddenTree(Uri tree){
+        try{
+            getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            Uri root=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
+            Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
+            boolean exists=false;
+            try(Cursor cur=getContentResolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
+                if(cur!=null)while(cur.moveToNext())if(".nomedia".equals(cur.getString(0)))exists=true;
+            }
+            boolean created=false;
+            if(!exists){
+                Uri marker=DocumentsContract.createDocument(getContentResolver(),root,"application/octet-stream",".nomedia");
+                if(marker==null)throw new java.io.IOException("No se pudo crear .nomedia");
+                created=true;
+            }
+            SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
+            HashSet<String> hidden=new HashSet<>(prefs.getStringSet("uris",new HashSet<>()));
+            HashSet<String> owned=new HashSet<>(prefs.getStringSet("owned_nomedia",new HashSet<>()));
+            hidden.add(tree.toString());if(created)owned.add(tree.toString());
+            prefs.edit().putStringSet("uris",hidden).putStringSet("owned_nomedia",owned).apply();
+            Toast.makeText(this,"Carpeta oculta.",Toast.LENGTH_SHORT).show();
+        }catch(Exception e){
+            android.util.Log.e("GaleriaPropia","No se pudo ocultar la carpeta",e);
+            Toast.makeText(this,"No se pudo ocultar esta carpeta. Comprueba el permiso.",Toast.LENGTH_LONG).show();
+        }
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
@@ -801,32 +841,17 @@ public class MainActivity extends Activity {
             updateStatus();
             return;
         }
-        if(requestCode!=HIDE_FOLDER_REQUEST||resultCode!=RESULT_OK||data==null||data.getData()==null)return;
-        Uri tree=data.getData();
-        try{
-            getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            Uri root=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
-            String docId=DocumentsContract.getTreeDocumentId(tree);
-            Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,docId);
-            boolean exists=false;
-            try(Cursor cur=getContentResolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
-                if(cur!=null)while(cur.moveToNext())if(".nomedia".equals(cur.getString(0)))exists=true;
+        if(requestCode==HIDE_FOLDER_REQUEST){
+            if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null){
+                applyHiddenTree(data.getData());
+                if(!pendingHideFolderIds.isEmpty()){pendingHideIndex++;launchNextHideFolder();}
+                else loadPhotos();
+            }else if(!pendingHideFolderIds.isEmpty()){
+                pendingHideFolderIds.clear();pendingHideIndex=0;
+                Toast.makeText(this,"Se canceló la ocultación restante.",Toast.LENGTH_LONG).show();loadPhotos();
             }
-            boolean createdMarker=false;
-            if(!exists){
-                Uri marker=DocumentsContract.createDocument(getContentResolver(),root,"application/octet-stream",".nomedia");
-                if(marker==null)throw new java.io.IOException("No se pudo crear .nomedia");
-                createdMarker=true;
-            }
-            SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
-            HashSet<String> hidden=new HashSet<>(prefs.getStringSet("uris",new HashSet<>()));
-            HashSet<String> owned=new HashSet<>(prefs.getStringSet("owned_nomedia",new HashSet<>()));
-            hidden.add(tree.toString());
-            if(createdMarker)owned.add(tree.toString());
-            prefs.edit().putStringSet("uris",hidden).putStringSet("owned_nomedia",owned).apply();
-            Toast.makeText(this,"Carpeta oculta. Android actualizará su índice multimedia.",Toast.LENGTH_LONG).show();
-            loadPhotos();
-        }catch(Exception e){Toast.makeText(this,"No se pudo ocultar la carpeta. Comprueba que concediste permiso de escritura.",Toast.LENGTH_LONG).show();}
+            return;
+        }
     }
     private void showHiddenFolders(){
         SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
@@ -850,8 +875,14 @@ public class MainActivity extends Activity {
         order.sort((a,b)->labels.get(a).compareToIgnoreCase(labels.get(b)));
         String[] entries=new String[order.size()],targets=new String[order.size()];
         for(int i=0;i<order.size();i++){entries[i]=labels.get(order.get(i));targets[i]=values.get(order.get(i));}
-        new AlertDialog.Builder(this).setTitle("Mostrar carpeta oculta")
-            .setItems(entries,(d,which)->restoreHiddenFolder(targets[which])).setNegativeButton("Cerrar",null).show();
+        boolean[] checked=new boolean[entries.length];
+        new AlertDialog.Builder(this).setTitle("Mostrar carpetas ocultas")
+            .setMultiChoiceItems(entries,checked,(dialog,which,isChecked)->checked[which]=isChecked)
+            .setPositiveButton("Restaurar seleccionadas",(dialog,which)->{
+                int restored=0;
+                for(int i=0;i<targets.length;i++)if(checked[i]){restoreHiddenFolder(targets[i]);restored++;}
+                if(restored==0)Toast.makeText(this,"No seleccionaste carpetas.",Toast.LENGTH_SHORT).show();
+            }).setNegativeButton("Cerrar",null).show();
     }
     private void restoreHiddenFolder(String value){
         try{
@@ -1015,7 +1046,7 @@ public class MainActivity extends Activity {
             if(folderMode){
                 Folder folder=folders.get(position);
                 holder.videoMark.setVisibility(View.GONE);
-                holder.selectionMark.setVisibility(View.GONE);
+                holder.selectionMark.setVisibility(selectedFolderIds.contains(folder.id)?View.VISIBLE:View.GONE);
                 holder.label.setVisibility(View.VISIBLE);
                 holder.label.setText(folder.displayName);
                 holder.label.setMaxLines(1);
@@ -1031,12 +1062,17 @@ public class MainActivity extends Activity {
                         holder.previewImages[i].setImageDrawable(null);
                     }
                 }
-                holder.cell.setOnLongClickListener(null);
-                holder.cell.setOnClickListener(v->{
-                    android.util.Log.d("GaleriaPropia","Open folder "+folder.id);
-                    openFolder(folder);
+                holder.cell.setOnLongClickListener(v->{
+                    if(selectedFolderIds.contains(folder.id))selectedFolderIds.remove(folder.id);else selectedFolderIds.add(folder.id);
+                    notifyDataSetChanged();updateStatus();return true;
                 });
-                holder.cell.setContentDescription("Abrir carpeta "+folder.displayName);
+                holder.cell.setOnClickListener(v->{
+                    if(!selectedFolderIds.isEmpty()){
+                        if(selectedFolderIds.contains(folder.id))selectedFolderIds.remove(folder.id);else selectedFolderIds.add(folder.id);
+                        notifyDataSetChanged();updateStatus();
+                    }else openFolder(folder);
+                });
+                holder.cell.setContentDescription((selectedFolderIds.contains(folder.id)?"Seleccionada. ":"")+"Carpeta "+folder.displayName+". Mantén pulsada para seleccionar.");
             }else if(albumMode){
                 Album album=albums.get(position);
                 holder.videoMark.setVisibility(View.GONE);
