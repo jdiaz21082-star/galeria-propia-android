@@ -782,6 +782,18 @@ public class MainActivity extends Activity {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(intent,HIDE_FOLDER_REQUEST);
     }
+    private boolean matchesPendingFolder(Uri tree){
+        if(pendingHideFolderIds.isEmpty())return true;
+        String expected=pendingHideFolderIds.get(pendingHideIndex);
+        String documentId=DocumentsContract.getTreeDocumentId(tree);
+        int colon=documentId.indexOf(':');
+        if(colon<0)return false;
+        String volume=documentId.substring(0,colon);
+        if("primary".equalsIgnoreCase(volume))volume="external_primary";
+        String relative=documentId.substring(colon+1);
+        if(!relative.isEmpty()&&!relative.endsWith("/"))relative+="/";
+        return expected.equals(volume+"::"+relative);
+    }
     private void applyHiddenTree(Uri tree){
         try{
             getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
@@ -837,7 +849,12 @@ public class MainActivity extends Activity {
         }
         if(requestCode==HIDE_FOLDER_REQUEST){
             if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null){
-                applyHiddenTree(data.getData());
+                Uri chosenTree=data.getData();
+                if(!pendingHideFolderIds.isEmpty()&&!matchesPendingFolder(chosenTree)){
+                    Toast.makeText(this,"Elegiste otra carpeta. Selecciona exactamente la carpeta indicada.",Toast.LENGTH_LONG).show();
+                    launchNextHideFolder();return;
+                }
+                applyHiddenTree(chosenTree);
                 if(!pendingHideFolderIds.isEmpty()){pendingHideIndex++;launchNextHideFolder();}
                 else loadPhotos();
             }else if(!pendingHideFolderIds.isEmpty()){
