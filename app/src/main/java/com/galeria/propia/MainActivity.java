@@ -522,11 +522,25 @@ public class MainActivity extends Activity {
                 clearPendingRename();
                 Toast.makeText(this,"No se pudo cambiar el nombre del archivo.",Toast.LENGTH_LONG).show();
             }
-        }catch(android.app.RecoverableSecurityException recoverable){
+        }catch(SecurityException securityError){
+            if(Build.VERSION.SDK_INT>=29)handleRecoverableRename(securityError);
+            else{
+                clearPendingRename();
+                Toast.makeText(this,"Android no permitió renombrar el archivo.",Toast.LENGTH_LONG).show();
+            }
+        }catch(Exception error){
+            clearPendingRename();
+            Toast.makeText(this,"Android no permitió renombrar el archivo.",Toast.LENGTH_LONG).show();
+        }
+    }
+    @android.annotation.TargetApi(29)
+    private void handleRecoverableRename(SecurityException securityError){
+        if(securityError instanceof android.app.RecoverableSecurityException){
+            android.app.RecoverableSecurityException recoverable=(android.app.RecoverableSecurityException)securityError;
             try{
                 startIntentSenderForResult(recoverable.getUserAction().getActionIntent().getIntentSender(),RENAME_REQUEST,null,0,0,0);
             }catch(Exception denied){clearPendingRename();Toast.makeText(this,"No se autorizó el cambio de nombre.",Toast.LENGTH_LONG).show();}
-        }catch(Exception error){
+        }else{
             clearPendingRename();
             Toast.makeText(this,"Android no permitió renombrar el archivo.",Toast.LENGTH_LONG).show();
         }
