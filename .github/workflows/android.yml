@@ -29,24 +29,19 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK 35
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      # Keep the same debug signing key between builds so Android can update in place.
-      - name: Restore persistent debug signing key
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: eloria-gallery-signing-key-v1-0.21.0
-      - name: Ensure persistent debug signing key exists
+      # Restore the same private debug key from this private repository on every build.
+      - name: Restore stable Eloria signing key
         run: |
           mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          base64 --decode .github/signing/eloria-debug.keystore.b64 > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
       - name: Build debug APK
         run: gradle --no-daemon lintDebug assembleDebug
       - name: Verify APK package and signature
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signature.txt
+          grep -F "Signer #1 certificate SHA-256 digest: 20ee47dbcaab7bca2121241b297470be7acbc7729b85be74079e39fdf1008335" /tmp/apk-signature.txt
           grep -F "Signer #1 certificate SHA-256 digest: 5870bbe2acfee25572f36211174faca7c43014eab801516c023290cbc6b9e5c8" /tmp/apk-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='31' versionName='0.21.0-eloria'"
       - name: Upload APK
