@@ -367,7 +367,6 @@ public class MainActivity extends Activity {
                         Folder folderEntry=folderMap.get(folderKey);
                         if(folderEntry==null){String clean=relative.endsWith("/")?relative.substring(0,relative.length()-1):relative;int slash=clean.lastIndexOf("/");String display=slash>=0?clean.substring(slash+1):clean;if(display.isEmpty())display=folder;folderEntry=new Folder(folderKey,volumeName+" / "+relative,display,uri);folderMap.put(folderKey,folderEntry);}
                         folderEntry.count++;
-                        if(folderEntry.previews.size()<4)folderEntry.previews.add(uri);
                         Album a=albumMap.get(albumKey);
                         if(a==null){a=new Album(albumKey,folder,uri);albumMap.put(albumKey,a);}
                         a.count++;
@@ -400,6 +399,14 @@ public class MainActivity extends Activity {
                         }
                     }
                 }catch(Exception videoError){android.util.Log.w("GaleriaPropia","No se pudo consultar el volumen de videos "+volumeName,videoError);}
+            }
+            // Unificar fotos y videos para las cuatro vistas previas de cada carpeta.
+            // El catálogo combinado se ordena por fecha para evitar que las fotos oculten los videos.
+            for(Folder folder : folderMap.values()) folder.previews.clear();
+            found.sort((left,right)->Long.compare(right.dateAdded,left.dateAdded));
+            for(Photo item : found){
+                Folder folder=folderMap.get(item.folderKey);
+                if(folder!=null && folder.previews.size()<4) folder.previews.add(item.uri);
             }
             foundAlbums.addAll(albumMap.values());
             ArrayList<Folder> foundFolders=new ArrayList<>(folderMap.values());
@@ -1231,6 +1238,13 @@ public class MainActivity extends Activity {
                     isVideo=lower.endsWith(".mp4")||lower.endsWith(".mkv")||lower.endsWith(".mov")||lower.endsWith(".3gp")||lower.endsWith(".avi")||lower.endsWith(".webm")||lower.endsWith(".m4v");
                 }
                 if(isVideo){
+                    // Solicitar primero la miniatura al proveedor MediaStore en Android 10+.
+                    // Es el camino nativo y evita decodificar el video completo cuando está disponible.
+                    if(Build.VERSION.SDK_INT>=29){
+                        try{bitmap=getContentResolver().loadThumbnail(uri,new android.util.Size(384,384),null);}
+                        catch(Exception providerError){android.util.Log.d("GaleriaPropia","MediaStore no entregó miniatura de video; se probará extracción alternativa",providerError);}
+                    }
+
                     // First try the real filesystem path. On some Xiaomi/MIUI
                     // MediaStore URI frame extraction returns null while path decoding works.
                     if(filePath!=null&&!filePath.isEmpty()){
