@@ -83,6 +83,9 @@ public class MainActivity extends Activity {
     private String activeFolderId=null;
     private boolean ascending=true;
     private int columns=3;
+    // Preserve the exact folder-list viewport while a folder is open.
+    private int savedFolderScrollPosition=0;
+    private int savedFolderScrollOffset=0;
     private boolean dragSelecting=false;
     private ScaleGestureDetector scaleDetector;
     private static final int REQUEST=41;
@@ -249,6 +252,7 @@ public class MainActivity extends Activity {
             rebuildVisiblePhotos();
             updateHeader();
             adapter.notifyDataSetChanged();
+            restoreFolderListPosition();
             return;
         }
         if(!history.isEmpty()){
@@ -1155,54 +1159,51 @@ public class MainActivity extends Activity {
         try{
             thumbnailExecutor.execute(()->{
                 Bitmap bitmap=null;
+                boolean isVideo=false;
                 try{
-                    if(Build.VERSION.SDK_INT>=29)bitmap=getContentResolver().loadThumbnail(uri,new android.util.Size(192,192),null);
-                    else{
-                        android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();
-                        o.inSampleSize=4;
-                        try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
-                            if(in!=null)bitmap=android.graphics.BitmapFactory.decodeStream(in,null,o);
-                        }
-                    }
-                }catch(Exception first){
-                    android.util.Log.d("GaleriaPropia","MediaStore no entregó miniatura para "+uri,first);
-                }
-                // Algunos proveedores de MediaStore no generan miniaturas de video.
-                // Recuperar un fotograma directamente evita mostrar cuadros vacíos.
-                if(bitmap==null){
+                    String mime=getContentResolver().getType(uri);
+                    isVideo=mime!=null&&mime.startsWith("video/");
+                }catch(Exception ignored){}
+                // Extract video frames directly first. Some Android/OEM MediaStore
+                // providers return null for loadThumbnail even for readable videos.
+                if(isVideo){
                     android.media.MediaMetadataRetriever retriever=null;
                     try{
-                        String mime=getContentResolver().getType(uri);
-                        if(mime!=null&&mime.startsWith("video/")){
-                            retriever=new android.media.MediaMetadataRetriever();
-                            retriever.setDataSource(MainActivity.this,uri);
-                            bitmap=retriever.getFrameAtTime(1000000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                            if(bitmap==null)bitmap=retriever.getFrameAtTime(-1,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                        }
+                        retriever=new android.media.MediaMetadataRetriever();
+                        retriever.setDataSource(MainActivity.this,uri);
+                        bitmap=retriever.getFrameAtTime(0L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        if(bitmap==null)bitmap=retriever.getFrameAtTime(1000000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        if(bitmap==null)bitmap=retriever.getFrameAtTime(-1L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                     }catch(Exception videoError){
-                        android.util.Log.w("GaleriaPropia","No se pudo generar fotograma de video "+uri,videoError);
+                        android.util.Log.w("GaleriaPropia","No se pudo extraer portada del video "+uri,videoError);
                     }finally{
                         if(retriever!=null)try{retriever.release();}catch(Exception ignored){}
                     }
                 }
-                // Fallback de imagen para proveedores que tampoco soportan loadThumbnail.
                 if(bitmap==null){
                     try{
-                        android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();
-                        bounds.inJustDecodeBounds=true;
-                        try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
-                            if(in!=null)android.graphics.BitmapFactory.decodeStream(in,null,bounds);
-                        }
-                        if(bounds.outWidth>0&&bounds.outHeight>0){
-                            android.graphics.BitmapFactory.Options opts=new android.graphics.BitmapFactory.Options();
-                            int sample=1;
-                            while((bounds.outWidth/(sample*2)>192||bounds.outHeight/(sample*2)>192)&&sample<32)sample*=2;
-                            opts.inSampleSize=sample;opts.inPreferredConfig=Bitmap.Config.RGB_565;
+                        if(Build.VERSION.SDK_INT>=29)bitmap=getContentResolver().loadThumbnail(uri,new android.util.Size(256,256),null);
+                        else{
+                            android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();
+                            o.inSampleSize=4;
                             try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
-                                if(in!=null)bitmap=android.graphics.BitmapFactory.decodeStream(in,null,opts);
+                                if(in!=null)bitmap=android.graphics.BitmapFactory.decodeStream(in,null,o);
                             }
                         }
-                    }catch(Exception ignored){}
+                    }catch(Exception first){
+                        android.util.Log.d("GaleriaPropia","MediaStore no entregó miniatura para "+uri,first);
+                    }
+                }
+                // Keep cached video covers small to avoid retaining full-resolution frames.
+                if(bitmap!=null&&isVideo){
+                    int max=384;
+                    int longest=Math.max(bitmap.getWidth(),bitmap.getHeight());
+                    if(longest>max){
+                        float scale=(float)max/(float)longest;
+                        Bitmap scaled=Bitmap.createScaledBitmap(bitmap,Math.max(1,Math.round(bitmap.getWidth()*scale)),Math.max(1,Math.round(bitmap.getHeight()*scale)),true);
+                        if(scaled!=bitmap)bitmap.recycle();
+                        bitmap=scaled;
+                    }
                 }
                 Bitmap result=bitmap;
                 main.post(()->{
@@ -1223,6 +1224,13 @@ public class MainActivity extends Activity {
         }
     }
     private void openFolder(Folder folder){
+        RecyclerView.LayoutManager currentManager=grid.getLayoutManager();
+        if(currentManager instanceof GridLayoutManager){
+            GridLayoutManager folderManager=(GridLayoutManager)currentManager;
+            savedFolderScrollPosition=folderManager.findFirstVisibleItemPosition();
+            View first=savedFolderScrollPosition>=0?folderManager.findViewByPosition(savedFolderScrollPosition):null;
+            savedFolderScrollOffset=first==null?0:first.getTop()-grid.getPaddingTop();
+        }
         history.clear();
         folderMode=false;
         ((GridLayoutManager)grid.getLayoutManager()).setSpanCount(columns);
@@ -1234,6 +1242,17 @@ public class MainActivity extends Activity {
         rebuildVisiblePhotos();
         updateHeader();
         adapter.notifyDataSetChanged();
+    }
+    private void restoreFolderListPosition(){
+        grid.post(()->{
+            RecyclerView.LayoutManager manager=grid.getLayoutManager();
+            if(manager instanceof GridLayoutManager){
+                ((GridLayoutManager)manager).scrollToPositionWithOffset(
+                    Math.max(0,Math.min(savedFolderScrollPosition,Math.max(0,folders.size()-1))),
+                    savedFolderScrollOffset
+                );
+            }
+        });
     }
     private static class NavState{final boolean albumMode,folderMode;final String filter,albumId;NavState(boolean a,boolean fm,String f,String id){albumMode=a;folderMode=fm;filter=f;albumId=id;}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,volumeName,path,folderId;final long date,size;final boolean video;Photo(Uri u,String n,long d,long s,String f,String b,String v,String p,String fi,boolean isVideo){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;volumeName=v;path=p;folderId=fi;video=isVideo;}}
