@@ -654,6 +654,7 @@ public class MainActivity extends Activity {
             }else if(albumMode){
                 Album album=albums.get(position);
                 holder.videoMark.setVisibility(View.GONE);
+                holder.selectionMark.setVisibility(View.GONE);
                 holder.label.setVisibility(View.VISIBLE);
                 holder.label.setText(album.name+" · "+album.count);
                 holder.cell.setBackgroundColor(BLACK);
@@ -672,10 +673,7 @@ public class MainActivity extends Activity {
                 holder.cell.setBackgroundColor(BLACK);
                 loadThumb(uri,holder.image);
                 holder.selectionMark.setVisibility(selected.contains(uri)?View.VISIBLE:View.GONE);
-                holder.cell.setOnLongClickListener(v->{
-                    if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
-                    updateStatus();notifyDataSetChanged();return true;
-                });
+                holder.cell.setOnLongClickListener(null);
                 holder.cell.setOnClickListener(v->{
                     android.util.Log.d("GaleriaPropia","Open photo "+uri);
                     if(!selected.isEmpty()){
