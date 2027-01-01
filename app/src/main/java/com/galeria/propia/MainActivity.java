@@ -83,11 +83,13 @@ public class MainActivity extends Activity {
     private ScaleGestureDetector scaleDetector;
     private static final int REQUEST=41;
     private static final int HIDE_FOLDER_REQUEST=42;
-    private static final int PICK_DESTINATION=43, DELETE_REQUEST=44;
+    private static final int PICK_DESTINATION=43, DELETE_REQUEST=44, RENAME_REQUEST=45;
     private String pendingTransfer="";
     private final ArrayList<Uri> pendingTransferUris=new ArrayList<>();
     private static final String PREFS="gallery_hidden_folders";
     private String pendingFolderName="";
+    private Uri pendingRenameUri=null;
+    private String pendingRenameName=null;
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -485,15 +487,43 @@ public class MainActivity extends Activity {
     }
     private void renameSelected(){
         if(selected.size()!=1){Toast.makeText(this,"Selecciona una sola fotografía para renombrar.",Toast.LENGTH_SHORT).show();return;}
-        Uri uri=selected.iterator().next(); Photo p=findPhoto(uri); if(p==null)return;
+        Uri uri=selected.iterator().next();Photo p=findPhoto(uri);if(p==null)return;
         EditText input=new EditText(this);input.setSingleLine(true);input.setText(p.name);input.setTextColor(WHITE);
         new AlertDialog.Builder(this).setTitle("Renombrar").setView(input).setPositiveButton("Guardar",(d,w)->{
-            String name=input.getText().toString().trim();if(name.isEmpty())return;
-            android.content.ContentValues values=new android.content.ContentValues();values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);
-            try{getContentResolver().update(uri,values,null,null);loadPhotos();selected.clear();}
-            catch(Exception e){Toast.makeText(this,"Android no permitió renombrar el archivo.",Toast.LENGTH_LONG).show();}
+            String name=input.getText().toString().trim();
+            if(name.isEmpty()||name.equals(".")||name.equals("..")||name.contains("/")){
+                Toast.makeText(this,"Escribe un nombre de archivo válido.",Toast.LENGTH_SHORT).show();return;
+            }
+            pendingRenameUri=uri;pendingRenameName=name;
+            if(Build.VERSION.SDK_INT>=30){
+                try{
+                    startIntentSenderForResult(MediaStore.createWriteRequest(getContentResolver(),java.util.Collections.singletonList(uri)).getIntentSender(),RENAME_REQUEST,null,0,0,0);
+                }catch(Exception e){clearPendingRename();Toast.makeText(this,"Android no permitió solicitar permiso para renombrar.",Toast.LENGTH_LONG).show();}
+            }else performRename(uri,name);
         }).setNegativeButton("Cancelar",null).show();
     }
+    private void performRename(Uri uri,String name){
+        try{
+            android.content.ContentValues values=new android.content.ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);
+            int updated=getContentResolver().update(uri,values,null,null);
+            if(updated>0){
+                selected.clear();clearPendingRename();loadPhotos();
+                Toast.makeText(this,"Archivo renombrado.",Toast.LENGTH_SHORT).show();
+            }else{
+                clearPendingRename();
+                Toast.makeText(this,"No se pudo cambiar el nombre del archivo.",Toast.LENGTH_LONG).show();
+            }
+        }catch(android.app.RecoverableSecurityException recoverable){
+            try{
+                startIntentSenderForResult(recoverable.getUserAction().getActionIntent().getIntentSender(),RENAME_REQUEST,null,0,0,0);
+            }catch(Exception denied){clearPendingRename();Toast.makeText(this,"No se autorizó el cambio de nombre.",Toast.LENGTH_LONG).show();}
+        }catch(Exception error){
+            clearPendingRename();
+            Toast.makeText(this,"Android no permitió renombrar el archivo.",Toast.LENGTH_LONG).show();
+        }
+    }
+    private void clearPendingRename(){pendingRenameUri=null;pendingRenameName=null;}
     private Photo findPhoto(Uri uri){for(Photo p:photos)if(p.uri.equals(uri))return p;return null;}
     private void deleteSelected(){
         if(selected.isEmpty())return;
@@ -671,6 +701,12 @@ public class MainActivity extends Activity {
                     showInternalDestination(tree,DocumentsContract.getTreeDocumentId(tree));
                 }catch(Exception e){Toast.makeText(this,"No se pudo guardar el permiso de DCIM.",Toast.LENGTH_LONG).show();clearPendingTransfer();}
             }else clearPendingTransfer();
+            return;
+        }
+        if(requestCode==RENAME_REQUEST){
+            Uri uri=pendingRenameUri;String name=pendingRenameName;
+            if(resultCode==RESULT_OK&&uri!=null&&name!=null)performRename(uri,name);
+            else clearPendingRename();
             return;
         }
         if(requestCode==DELETE_REQUEST){if(resultCode==RESULT_OK){selected.clear();pendingTransferUris.clear();loadPhotos();Toast.makeText(this,"Elementos eliminados.",Toast.LENGTH_SHORT).show();}return;}
