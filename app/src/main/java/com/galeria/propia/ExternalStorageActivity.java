@@ -52,7 +52,7 @@ import java.util.concurrent.RejectedExecutionException;
  */
 // Version 0.17.0: removable-storage browser, SAF transfers, auto-detection and async previews.
 public class ExternalStorageActivity extends Activity {
-    private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa;
+    private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa, ACCENT=0xffa52cff;
     private static final int PICK_EXTERNAL=71, PICK_INTERNAL_DEST=72, PICK_INTERNAL_SOURCE=73, PICK_INTERNAL_FILES=74;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     // Keep thumbnail work separate from directory scans and file transfers.
@@ -111,7 +111,7 @@ public class ExternalStorageActivity extends Activity {
     private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
     private Button button(String s){
         Button b=new Button(this);
-        b.setText(s);b.setTextColor(WHITE);b.setAllCaps(false);
+        b.setText(s);b.setTextColor(WHITE);b.setAllCaps(false);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff202020));
         b.setTextSize(15);b.setMinHeight(dp(64));b.setMinimumHeight(dp(64));b.setMinWidth(0);
         b.setPadding(dp(6),dp(6),dp(6),dp(6));b.setGravity(Gravity.CENTER);
         b.setIncludeFontPadding(true);
@@ -133,7 +133,7 @@ public class ExternalStorageActivity extends Activity {
         Button exportBtn=button("Exportar");LinearLayout.LayoutParams exportParams=new LinearLayout.LayoutParams(0,dp(68),1f);exportParams.setMargins(dp(3),0,dp(3),0);actions.addView(exportBtn,exportParams);exportBtn.setOnClickListener(v->pickInternalSource());
         root.addView(actions);
         status=label("Conecta una memoria USB o selecciona una unidad.",12,MUTED);status.setPadding(14,5,14,5);root.addView(status);
-        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setVisibility(View.GONE);root.addView(progress,new LinearLayout.LayoutParams(-1,4));
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));progress.setVisibility(View.GONE);root.addView(progress,new LinearLayout.LayoutParams(-1,4));
         grid=new RecyclerView(this);grid.setBackgroundColor(BLACK);grid.setPadding(3,3,3,3);grid.setClipToPadding(false);grid.setLayoutManager(new GridLayoutManager(this,2));grid.setItemAnimator(null);
         adapter=new EntryAdapter();grid.setAdapter(adapter);grid.addOnScrollListener(new RecyclerView.OnScrollListener(){@Override public void onScrollStateChanged(RecyclerView recyclerView,int newState){if(newState==RecyclerView.SCROLL_STATE_IDLE&&adapter.getItemCount()>0){int first=((GridLayoutManager)grid.getLayoutManager()).findFirstVisibleItemPosition();int last=((GridLayoutManager)grid.getLayoutManager()).findLastVisibleItemPosition();if(first>=0&&last>=first)adapter.notifyItemRangeChanged(first,last-first+1);}}});root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
