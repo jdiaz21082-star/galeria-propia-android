@@ -7,8 +7,8 @@ android {
         applicationId = "com.galeria.propia.optimizacion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "0.17.0-otg-external-storage"
+        versionCode = 26
+        versionName = "0.17.1-otg-ui-video-fix"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
