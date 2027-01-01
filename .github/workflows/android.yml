@@ -66,3 +66,5 @@ jobs:
 # 0.17.1: density-independent OTG action controls and video thumbnail fallback.
 
 # 0.18.0: native in-app photo viewing and independent bounded OTG thumbnail workers.
+
+# Rebuild with reduced OTG thumbnail concurrency and debug shrinking disabled.
