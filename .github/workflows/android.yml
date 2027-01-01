@@ -47,11 +47,11 @@ jobs:
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='29' versionName='0.19.0-eloria'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='30' versionName='0.20.0-eloria'"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: eloria-gallery-0.19.0
+          name: eloria-gallery-0.20.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
