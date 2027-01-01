@@ -54,7 +54,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 
 public class MainActivity extends Activity {
-    private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa, ACCENT=0xffe00000;
+    private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa, ACCENT=0xff333333;
     private final ArrayList<Photo> photos=new ArrayList<>();
     private final ArrayList<Photo> visiblePhotos=new ArrayList<>();
     private final ArrayList<Album> albums=new ArrayList<>();
@@ -78,9 +78,13 @@ public class MainActivity extends Activity {
     private String activeFolderId=null;
     private boolean ascending=false;
     private int columns=3;
+    private boolean dragSelecting=false;
     private ScaleGestureDetector scaleDetector;
     private static final int REQUEST=41;
     private static final int HIDE_FOLDER_REQUEST=42;
+    private static final int PICK_DESTINATION=43, DELETE_REQUEST=44;
+    private String pendingTransfer="";
+    private final ArrayList<Uri> pendingTransferUris=new ArrayList<>();
     private static final String PREFS="gallery_hidden_folders";
     private String pendingFolderName="";
 
@@ -134,6 +138,7 @@ public class MainActivity extends Activity {
         grid.setItemAnimator(null);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
         grid.setOnTouchListener((v,e)->{scaleDetector.onTouchEvent(e);return false;});
+        grid.addOnItemTouchListener(new SelectionDragListener());
         root.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         // Android 15 enforces edge-to-edge for targetSdk 35. Keep app controls
@@ -211,7 +216,7 @@ public class MainActivity extends Activity {
         if(activeFolderId!=null){for(Folder f:folders)if(activeFolderId.equals(f.id)){folderTitle=f.displayName;break;}}
         title.setText(activeFolderId!=null?(folderTitle==null?"Carpeta":folderTitle):(folderMode?"Carpetas":(albumMode?"Álbumes":"Galería")));
         photosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);foldersTab.setTextColor(WHITE);
-        photosTab.setBackgroundColor(BLACK);albumsTab.setBackgroundColor(BLACK);foldersTab.setBackgroundColor(0xffe00000);
+        photosTab.setBackgroundColor(BLACK);albumsTab.setBackgroundColor(BLACK);foldersTab.setBackgroundColor(0xff333333);
         updateStatus();
     }
     private void updateStatus(){
@@ -222,7 +227,7 @@ public class MainActivity extends Activity {
         else if(albumMode)value=albums.size()+" álbumes";
         else if(activeAlbumId!=null)value=visiblePhotos.size()+" fotografías en álbum";
         else value=photos.size()+" fotografías";
-        status.setText(value+(selected.isEmpty()?"":" · "+selected.size()+" seleccionadas"));
+        status.setText(selected.isEmpty()?value:(selected.size()+"/"+visiblePhotos.size()+" seleccionadas"));
     }
     private void openAlbum(Album album){
         history.push(new NavState(albumMode,folderMode,filter,activeAlbumId));
@@ -372,15 +377,78 @@ public class MainActivity extends Activity {
     }
     private void showOptions(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
-        pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
-        pm.getMenu().add("Compartir seleccionadas").setOnMenuItemClickListener(i->{shareSelected();return true;});
-        pm.getMenu().add("Detalles de fotografía").setOnMenuItemClickListener(i->{showDetails();return true;});
-        pm.getMenu().add("Cancelar selección").setOnMenuItemClickListener(i->{selected.clear();adapter.notifyDataSetChanged();updateStatus();return true;});
-        pm.getMenu().add("Ordenar").setOnMenuItemClickListener(i->{showSort(anchor);return true;});
-        pm.getMenu().add("Ocultar carpeta…").setOnMenuItemClickListener(i->{chooseFolderToHide();return true;});
-        pm.getMenu().add("Mostrar carpetas ocultas").setOnMenuItemClickListener(i->{showHiddenFolders();return true;});
-        pm.getMenu().add("Actualizar").setOnMenuItemClickListener(i->{loadPhotos();return true;});
+        if(!selected.isEmpty()){
+            pm.getMenu().add("Mover a…").setOnMenuItemClickListener(i->{pickTransferDestination("move");return true;});
+            pm.getMenu().add("Copiar a…").setOnMenuItemClickListener(i->{pickTransferDestination("copy");return true;});
+            pm.getMenu().add("Renombrar").setOnMenuItemClickListener(i->{renameSelected();return true;});
+            pm.getMenu().add("Compartir").setOnMenuItemClickListener(i->{shareSelected();return true;});
+            pm.getMenu().add("Eliminar").setOnMenuItemClickListener(i->{deleteSelected();return true;});
+            pm.getMenu().add("Detalles").setOnMenuItemClickListener(i->{showDetails();return true;});
+            pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
+            pm.getMenu().add("Cancelar selección").setOnMenuItemClickListener(i->{selected.clear();adapter.notifyDataSetChanged();updateStatus();return true;});
+        }else{
+            pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
+            pm.getMenu().add("Ordenar").setOnMenuItemClickListener(i->{showSort(anchor);return true;});
+            pm.getMenu().add("Ocultar carpeta…").setOnMenuItemClickListener(i->{chooseFolderToHide();return true;});
+            pm.getMenu().add("Mostrar carpetas ocultas").setOnMenuItemClickListener(i->{showHiddenFolders();return true;});
+            pm.getMenu().add("Actualizar").setOnMenuItemClickListener(i->{loadPhotos();return true;});
+        }
         pm.show();
+    }
+    private void renameSelected(){
+        if(selected.size()!=1){Toast.makeText(this,"Selecciona una sola fotografía para renombrar.",Toast.LENGTH_SHORT).show();return;}
+        Uri uri=selected.iterator().next(); Photo p=findPhoto(uri); if(p==null)return;
+        EditText input=new EditText(this);input.setSingleLine(true);input.setText(p.name);input.setTextColor(WHITE);
+        new AlertDialog.Builder(this).setTitle("Renombrar").setView(input).setPositiveButton("Guardar",(d,w)->{
+            String name=input.getText().toString().trim();if(name.isEmpty())return;
+            android.content.ContentValues values=new android.content.ContentValues();values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);
+            try{getContentResolver().update(uri,values,null,null);loadPhotos();selected.clear();}
+            catch(Exception e){Toast.makeText(this,"Android no permitió renombrar el archivo.",Toast.LENGTH_LONG).show();}
+        }).setNegativeButton("Cancelar",null).show();
+    }
+    private Photo findPhoto(Uri uri){for(Photo p:photos)if(p.uri.equals(uri))return p;return null;}
+    private void deleteSelected(){
+        if(selected.isEmpty())return;
+        ArrayList<Uri> targets=new ArrayList<>(selected);
+        new AlertDialog.Builder(this).setTitle("Eliminar fotografías")
+            .setMessage("¿Deseas eliminar "+targets.size()+" elemento(s)? Esta acción los enviará a la papelera de Android cuando esté disponible.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Eliminar",(d,w)->{
+                try{
+                    if(Build.VERSION.SDK_INT>=30){pendingTransferUris.clear();pendingTransferUris.addAll(targets);startIntentSenderForResult(MediaStore.createDeleteRequest(getContentResolver(),targets).getIntentSender(),DELETE_REQUEST,null,0,0,0);}
+                    else{for(Uri u:targets)getContentResolver().delete(u,null,null);selected.clear();loadPhotos();}
+                }catch(Exception e){Toast.makeText(this,"No se pudo completar la eliminación. Revisa los permisos.",Toast.LENGTH_LONG).show();}
+            }).show();
+    }
+    private void pickTransferDestination(String mode){
+        if(selected.isEmpty())return;pendingTransfer=mode;pendingTransferUris.clear();pendingTransferUris.addAll(selected);
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent,PICK_DESTINATION);
+    }
+    private void transferSelected(Uri tree){
+        try{
+            getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            String treeId=DocumentsContract.getTreeDocumentId(tree);
+            Uri parent=DocumentsContract.buildDocumentUriUsingTree(tree,treeId);
+            int done=0;
+            for(Uri source: new ArrayList<>(pendingTransferUris)){
+                Photo p=findPhoto(source);if(p==null)continue;
+                String mime=p.video?"video/*":"image/*";
+                String name=p.name==null?"archivo":p.name;
+                Uri dest=DocumentsContract.createDocument(getContentResolver(),parent,mime,name);
+                if(dest==null)continue;
+                try(java.io.InputStream in=getContentResolver().openInputStream(source);java.io.OutputStream out=getContentResolver().openOutputStream(dest)){
+                    if(in==null||out==null)throw new java.io.IOException("No se pudo abrir el archivo");
+                    byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))>0)out.write(buffer,0,n);
+                }catch(Exception copyError){try{DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}throw copyError;}
+                done++;
+            }
+            if("move".equals(pendingTransfer)&&done==pendingTransferUris.size()){
+                if(Build.VERSION.SDK_INT>=30){startIntentSenderForResult(MediaStore.createDeleteRequest(getContentResolver(),new ArrayList<>(pendingTransferUris)).getIntentSender(),DELETE_REQUEST,null,0,0,0);}
+                else{for(Uri u:pendingTransferUris)getContentResolver().delete(u,null,null);selected.clear();loadPhotos();}
+            }else{selected.clear();adapter.notifyDataSetChanged();updateStatus();Toast.makeText(this,done+" archivo(s) copiados.",Toast.LENGTH_LONG).show();}
+        }catch(Exception e){Toast.makeText(this,"No se completó la operación. Verifica el permiso y el espacio disponible.",Toast.LENGTH_LONG).show();}
+        pendingTransferUris.clear();pendingTransfer="";
     }
     private void showSort(View anchor){
         String[] options={"Fecha (más recientes primero)","Fecha (más antiguas primero)","Nombre (A–Z)","Tamaño"};
@@ -405,6 +473,8 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==PICK_DESTINATION){if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null)transferSelected(data.getData());else{pendingTransferUris.clear();pendingTransfer="";}return;}
+        if(requestCode==DELETE_REQUEST){if(resultCode==RESULT_OK){selected.clear();pendingTransferUris.clear();loadPhotos();Toast.makeText(this,"Elementos eliminados.",Toast.LENGTH_SHORT).show();}return;}
         if(requestCode!=HIDE_FOLDER_REQUEST||resultCode!=RESULT_OK||data==null||data.getData()==null)return;
         Uri tree=data.getData();
         try{
@@ -449,6 +519,15 @@ public class MainActivity extends Activity {
     }
     private void about(){new AlertDialog.Builder(this).setTitle("Galería Propia").setMessage("Galería fotográfica local · Organizador en desarrollo\nInterfaz negro puro y carga optimizada de miniaturas.").setPositiveButton("Cerrar",null).show();}
     private void selectAll(){selected.clear();for(Photo p:visiblePhotos)selected.add(p.uri);adapter.notifyDataSetChanged();updateStatus();}
+    private class SelectionDragListener implements RecyclerView.OnItemTouchListener{
+        private final android.view.GestureDetector detector=new android.view.GestureDetector(MainActivity.this,new android.view.GestureDetector.SimpleOnGestureListener(){
+            @Override public void onLongPress(android.view.MotionEvent e){android.view.View child=grid.findChildViewUnder(e.getX(),e.getY());if(child==null||folderMode||albumMode)return;int pos=grid.getChildAdapterPosition(child);if(pos<0||pos>=visiblePhotos.size())return;dragSelecting=true;selected.add(visiblePhotos.get(pos).uri);adapter.notifyDataSetChanged();updateStatus();}
+        });
+        private boolean dragSelecting=false;private int lastPosition=-1;
+        @Override public boolean onInterceptTouchEvent(RecyclerView rv,MotionEvent e){detector.onTouchEvent(e);if(dragSelecting&&e.getActionMasked()==MotionEvent.ACTION_MOVE)return true;if(e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL){dragSelecting=false;lastPosition=-1;}return false;}
+        @Override public void onTouchEvent(RecyclerView rv,MotionEvent e){if(!dragSelecting)return;if(e.getActionMasked()==MotionEvent.ACTION_MOVE){float y=e.getY();if(y<80)rv.scrollBy(0,-24);else if(y>rv.getHeight()-80)rv.scrollBy(0,24);android.view.View child=rv.findChildViewUnder(e.getX(),e.getY());if(child!=null){int pos=rv.getChildAdapterPosition(child);if(pos>=0&&pos<visiblePhotos.size()&&pos!=lastPosition){selected.add(visiblePhotos.get(pos).uri);lastPosition=pos;adapter.notifyDataSetChanged();updateStatus();}}}else if(e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL){dragSelecting=false;lastPosition=-1;}}
+        @Override public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept){}
+    }
     private boolean matches(Photo p){
         if(filter==null||filter.trim().isEmpty())return true;
         String q=filter.toLowerCase(Locale.ROOT).trim();
@@ -514,9 +593,9 @@ public class MainActivity extends Activity {
         class PhotoHolder extends RecyclerView.ViewHolder{
             final FrameLayout cell;
             final ImageView image;
-            final TextView label,videoMark;
-            PhotoHolder(FrameLayout root,ImageView photo,TextView caption,TextView mark){
-                super(root);cell=root;image=photo;label=caption;videoMark=mark;
+            final TextView label,videoMark,selectionMark;
+            PhotoHolder(FrameLayout root,ImageView photo,TextView caption,TextView mark,TextView selection){
+                super(root);cell=root;image=photo;label=caption;videoMark=mark;selectionMark=selection;
             }
         }
 
@@ -546,17 +625,21 @@ public class MainActivity extends Activity {
             cell.addView(label,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
             TextView videoMark=text("▶",18,WHITE);videoMark.setGravity(Gravity.CENTER);videoMark.setBackgroundColor(0xaa000000);
             cell.addView(videoMark,new FrameLayout.LayoutParams(40,40,Gravity.CENTER));
+            TextView selection=text("✓",20,BLACK);selection.setGravity(Gravity.CENTER);selection.setTypeface(null,android.graphics.Typeface.BOLD);selection.setBackground(android.graphics.drawable.GradientDrawable());
+            android.graphics.drawable.GradientDrawable checkBg=(android.graphics.drawable.GradientDrawable)selection.getBackground();checkBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);checkBg.setColor(WHITE);checkBg.setStroke(2,0xff777777);selection.setVisibility(View.GONE);
+            FrameLayout.LayoutParams checkLp=new FrameLayout.LayoutParams(34,34,Gravity.TOP|Gravity.RIGHT);checkLp.setMargins(0,6,6,0);cell.addView(selection,checkLp);
             int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);
             RecyclerView.LayoutParams lp=new RecyclerView.LayoutParams(-1,width);
             lp.setMargins(1,1,1,1);
             cell.setLayoutParams(lp);
-            return new PhotoHolder(cell,image,label,videoMark);
+            return new PhotoHolder(cell,image,label,videoMark,selection);
         }
 
         @Override public void onBindViewHolder(PhotoHolder holder,int position){
             if(folderMode){
                 Folder folder=folders.get(position);
                 holder.videoMark.setVisibility(View.GONE);
+                holder.selectionMark.setVisibility(View.GONE);
                 holder.label.setVisibility(View.VISIBLE);
                 holder.label.setText(folder.displayName+" · "+folder.count+"\n"+folder.fullPath);
                 holder.label.setMaxLines(2);
@@ -586,13 +669,12 @@ public class MainActivity extends Activity {
                 Uri uri=photo.uri;
                 holder.label.setVisibility(View.GONE);
                 holder.videoMark.setVisibility(photo.video?View.VISIBLE:View.GONE);
-                holder.cell.setBackgroundColor(selected.contains(uri)?0xffe00000:BLACK);
+                holder.cell.setBackgroundColor(BLACK);
                 loadThumb(uri,holder.image);
+                holder.selectionMark.setVisibility(selected.contains(uri)?View.VISIBLE:View.GONE);
                 holder.cell.setOnLongClickListener(v->{
                     if(selected.contains(uri))selected.remove(uri);else selected.add(uri);
-                    updateStatus();
-                    notifyDataSetChanged();
-                    return true;
+                    updateStatus();notifyDataSetChanged();return true;
                 });
                 holder.cell.setOnClickListener(v->{
                     android.util.Log.d("GaleriaPropia","Open photo "+uri);
