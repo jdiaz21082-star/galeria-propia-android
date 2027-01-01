@@ -3,6 +3,12 @@ package com.galeria.propia;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.os.Environment;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
@@ -68,6 +74,24 @@ public class ExternalStorageActivity extends Activity {
                 else showConnectPrompt();
             }catch(Exception e){showConnectPrompt();}
         }else showConnectPrompt();
+    }
+    private boolean receiverRegistered=false;
+    private final BroadcastReceiver storageReceiver=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){refreshDetectedVolumes();}
+    };
+    @Override protected void onResume(){
+        super.onResume();
+        IntentFilter filter=new IntentFilter();
+        filter.addAction(Intent.ACTION_MEDIA_MOUNTED);filter.addAction(Intent.ACTION_MEDIA_REMOVED);filter.addAction(Intent.ACTION_MEDIA_UNMOUNTED);filter.addAction(Intent.ACTION_MEDIA_EJECT);filter.addDataScheme("file");
+        try{if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(storageReceiver,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(storageReceiver,filter);receiverRegistered=true;}catch(Exception ignored){}
+        refreshDetectedVolumes();
+    }
+    @Override protected void onPause(){if(receiverRegistered){try{unregisterReceiver(storageReceiver);}catch(Exception ignored){}receiverRegistered=false;}super.onPause();}
+    private void refreshDetectedVolumes(){
+        ArrayList<String> mounted=new ArrayList<>();
+        try{StorageManager manager=(StorageManager)getSystemService(STORAGE_SERVICE);if(manager!=null)for(StorageVolume volume:manager.getStorageVolumes())if(volume.isRemovable()&&Environment.MEDIA_MOUNTED.equals(volume.getState()))mounted.add(volume.getDescription(this));}catch(Exception ignored){}
+        if(current==null&&!mounted.isEmpty())status.setText("Unidad detectada: "+android.text.TextUtils.join(", ",mounted)+". Pulsa Conectar unidad para autorizar el acceso.");
+        else if(current!=null){try{if(!current.exists())status.setText("La unidad se desconectó. Conecta de nuevo el dispositivo.");}catch(Exception e){status.setText("No se puede acceder a la unidad. Comprueba la conexión.");}}
     }
     @Override protected void onDestroy(){super.onDestroy();io.shutdownNow();}
     private TextView label(String s,int size,int color){
