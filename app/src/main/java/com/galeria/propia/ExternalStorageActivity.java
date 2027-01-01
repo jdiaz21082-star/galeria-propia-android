@@ -333,3 +333,5 @@ public class ExternalStorageActivity extends Activity {
         try{startActivity(Intent.createChooser(i,"Abrir archivo"));}catch(Exception e){Toast.makeText(this,"No hay una aplicación compatible.",Toast.LENGTH_SHORT).show();}
     }
 }
+
+// Preview rebuild after MainActivity compilation fix.
