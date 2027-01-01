@@ -1165,6 +1165,28 @@ public class MainActivity extends Activity {
                         }
                     }
                 }catch(Exception first){
+                    android.util.Log.d("GaleriaPropia","MediaStore no entregó miniatura para "+uri,first);
+                }
+                // Algunos proveedores de MediaStore no generan miniaturas de video.
+                // Recuperar un fotograma directamente evita mostrar cuadros vacíos.
+                if(bitmap==null){
+                    android.media.MediaMetadataRetriever retriever=null;
+                    try{
+                        String mime=getContentResolver().getType(uri);
+                        if(mime!=null&&mime.startsWith("video/")){
+                            retriever=new android.media.MediaMetadataRetriever();
+                            retriever.setDataSource(MainActivity.this,uri);
+                            bitmap=retriever.getFrameAtTime(1000000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                            if(bitmap==null)bitmap=retriever.getFrameAtTime(-1,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        }
+                    }catch(Exception videoError){
+                        android.util.Log.w("GaleriaPropia","No se pudo generar fotograma de video "+uri,videoError);
+                    }finally{
+                        if(retriever!=null)try{retriever.release();}catch(Exception ignored){}
+                    }
+                }
+                // Fallback de imagen para proveedores que tampoco soportan loadThumbnail.
+                if(bitmap==null){
                     try{
                         android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();
                         bounds.inJustDecodeBounds=true;
