@@ -7,8 +7,8 @@ android {
         applicationId = "com.galeria.propia.optimizacion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.16.0-video-covers-scroll-fix"
+        versionCode = 25
+        versionName = "0.17.0-otg-external-storage"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -18,4 +18,5 @@ android {
 
 dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.documentfile:documentfile:1.0.1")
 }
