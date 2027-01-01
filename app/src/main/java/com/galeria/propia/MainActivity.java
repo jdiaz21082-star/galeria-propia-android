@@ -419,17 +419,92 @@ public class MainActivity extends Activity {
                 }catch(Exception e){Toast.makeText(this,"No se pudo completar la eliminación. Revisa los permisos.",Toast.LENGTH_LONG).show();}
             }).show();
     }
+    private static final String TRANSFER_TREE_PREF="transfer_destination_tree";
     private void pickTransferDestination(String mode){
-        if(selected.isEmpty())return;pendingTransfer=mode;pendingTransferUris.clear();pendingTransferUris.addAll(selected);
-        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(intent,PICK_DESTINATION);
+        if(selected.isEmpty())return;
+        pendingTransfer=mode;pendingTransferUris.clear();pendingTransferUris.addAll(selected);
+        String saved=getSharedPreferences(PREFS,MODE_PRIVATE).getString(TRANSFER_TREE_PREF,null);
+        if(saved!=null){try{Uri tree=Uri.parse(saved);showInternalDestination(tree,DocumentsContract.getTreeDocumentId(tree));return;}catch(Exception ignored){}}
+        new AlertDialog.Builder(this).setTitle("Permiso inicial para DCIM")
+            .setMessage("Para administrar destinos desde Galería Propia, selecciona la carpeta DCIM en la siguiente pantalla de Android. Esta autorización se guarda para las próximas operaciones.")
+            .setPositiveButton("Continuar",(d,w)->{
+                Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(intent,PICK_DESTINATION);
+            }).setNegativeButton("Cancelar",(d,w)->clearPendingTransfer()).show();
     }
-    private void transferSelected(Uri tree){
+    private void clearPendingTransfer(){pendingTransferUris.clear();pendingTransfer="";}
+    private String documentName(Uri tree,String documentId){
+        try(Cursor c=getContentResolver().query(DocumentsContract.buildDocumentUriUsingTree(tree,documentId),
+            new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
+            if(c!=null&&c.moveToFirst())return c.getString(0);
+        }catch(Exception ignored){}
+        return "Carpeta";
+    }
+    private void showInternalDestination(Uri tree,String parentId){
+        final ArrayList<String> ids=new ArrayList<>(), names=new ArrayList<>();
+        Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,parentId);
+        try(Cursor c=getContentResolver().query(children,
+            new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE},
+            null,null,DocumentsContract.Document.COLUMN_DISPLAY_NAME+" COLLATE NOCASE ASC")){
+            if(c!=null)while(c.moveToNext()){
+                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))){
+                    ids.add(c.getString(0));names.add("📁  "+c.getString(1));
+                }
+            }
+        }catch(Exception e){
+            new AlertDialog.Builder(this).setTitle("No se pudo leer la carpeta")
+                .setMessage("Comprueba que DCIM sigue disponible y que Galería Propia conserva el permiso.")
+                .setPositiveButton("Volver a autorizar",(d,w)->{
+                    getSharedPreferences(PREFS,MODE_PRIVATE).edit().remove(TRANSFER_TREE_PREF).apply();
+                    pickTransferDestination(pendingTransfer);
+                }).setNegativeButton("Cancelar",(d,w)->clearPendingTransfer()).show();
+            return;
+        }
+        String currentName=documentName(tree,parentId);
+        String[] entries=new String[names.size()+1];
+        for(int i=0;i<names.size();i++)entries[i]=names.get(i);
+        entries[names.size()]="＋  Nueva carpeta";
+        String title="Destino: "+currentName;
+        new AlertDialog.Builder(this).setTitle(title)
+            .setItems(entries,(dialog,which)->{
+                if(which<ids.size())showInternalDestination(tree,ids.get(which));
+                else createDestinationFolder(tree,parentId);
+            })
+            .setNeutralButton("Mover aquí",(d,w)->transferSelected(DocumentsContract.buildDocumentUriUsingTree(tree,parentId)))
+            .setPositiveButton("Copiar aquí",(d,w)->{
+                String previous=pendingTransfer;pendingTransfer="copy";
+                transferSelected(DocumentsContract.buildDocumentUriUsingTree(tree,parentId));
+                if("move".equals(previous))pendingTransfer="move";
+            })
+            .setNegativeButton(parentId.equals(DocumentsContract.getTreeDocumentId(tree))?"Cancelar":"Atrás",(d,w)->{
+                if(!parentId.equals(DocumentsContract.getTreeDocumentId(tree))){
+                    Uri parent=DocumentsContract.buildDocumentUriUsingTree(tree,parentId);
+                    try{
+                        String parentOfParent=DocumentsContract.getDocumentId(parent);
+                        int slash=parentOfParent.lastIndexOf('/');
+                        if(slash>0)showInternalDestination(tree,parentOfParent.substring(0,slash));
+                        else showInternalDestination(tree,DocumentsContract.getTreeDocumentId(tree));
+                    }catch(Exception e){showInternalDestination(tree,DocumentsContract.getTreeDocumentId(tree));}
+                }else clearPendingTransfer();
+            }).show();
+    }
+    private void createDestinationFolder(Uri tree,String parentId){
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Nombre de la carpeta");input.setTextColor(WHITE);
+        new AlertDialog.Builder(this).setTitle("Nueva carpeta").setView(input)
+            .setPositiveButton("Crear",(d,w)->{
+                String name=input.getText().toString().trim();
+                if(name.isEmpty()||name.contains("/")||name.equals(".")||name.equals("..")){Toast.makeText(this,"Escribe un nombre válido.",Toast.LENGTH_SHORT).show();showInternalDestination(tree,parentId);return;}
+                try{
+                    Uri parent=DocumentsContract.buildDocumentUriUsingTree(tree,parentId);
+                    Uri created=DocumentsContract.createDocument(getContentResolver(),parent,DocumentsContract.Document.MIME_TYPE_DIR,name);
+                    if(created==null)throw new java.io.IOException("No se creó la carpeta");
+                    showInternalDestination(tree,DocumentsContract.getDocumentId(created));
+                }catch(Exception e){Toast.makeText(this,"No se pudo crear la carpeta en este destino.",Toast.LENGTH_LONG).show();showInternalDestination(tree,parentId);}
+            }).setNegativeButton("Cancelar",(d,w)->showInternalDestination(tree,parentId)).show();
+    }
+    private void transferSelected(Uri parent){ 
         try{
-            getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            String treeId=DocumentsContract.getTreeDocumentId(tree);
-            Uri parent=DocumentsContract.buildDocumentUriUsingTree(tree,treeId);
             int done=0;
             for(Uri source: new ArrayList<>(pendingTransferUris)){
                 Photo p=findPhoto(source);if(p==null)continue;
@@ -473,7 +548,17 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
-        if(requestCode==PICK_DESTINATION){if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null)transferSelected(data.getData());else{pendingTransferUris.clear();pendingTransfer="";}return;}
+        if(requestCode==PICK_DESTINATION){
+            if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null){
+                Uri tree=data.getData();
+                try{
+                    getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString(TRANSFER_TREE_PREF,tree.toString()).apply();
+                    showInternalDestination(tree,DocumentsContract.getTreeDocumentId(tree));
+                }catch(Exception e){Toast.makeText(this,"No se pudo guardar el permiso de DCIM.",Toast.LENGTH_LONG).show();clearPendingTransfer();}
+            }else clearPendingTransfer();
+            return;
+        }
         if(requestCode==DELETE_REQUEST){if(resultCode==RESULT_OK){selected.clear();pendingTransferUris.clear();loadPhotos();Toast.makeText(this,"Elementos eliminados.",Toast.LENGTH_SHORT).show();}return;}
         if(requestCode!=HIDE_FOLDER_REQUEST||resultCode!=RESULT_OK||data==null||data.getData()==null)return;
         Uri tree=data.getData();
