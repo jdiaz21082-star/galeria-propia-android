@@ -407,9 +407,9 @@ public class MainActivity extends Activity {
             // Unificar fotos y videos para las cuatro vistas previas de cada carpeta.
             // El catálogo combinado se ordena por fecha para evitar que las fotos oculten los videos.
             for(Folder folder : folderMap.values()) folder.previews.clear();
-            found.sort((left,right)->Long.compare(right.dateAdded,left.dateAdded));
+            found.sort((left,right)->Long.compare(right.date,left.date));
             for(Photo item : found){
-                Folder folder=folderMap.get(item.folderKey);
+                Folder folder=folderMap.get(item.folderId);
                 if(folder!=null && folder.previews.size()<4) folder.previews.add(item.uri);
             }
             foundAlbums.addAll(albumMap.values());
