@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
     private PhotoAdapter adapter;
     private TextView title,status,photosTab,albumsTab,foldersTab;
     private boolean albumMode=false,folderMode=true,searchMode=false;
-    private boolean lastPermissionState=false;
+    private int lastPermissionState=0;
     private String filter="",sort="name";
     private boolean folderAscending=true;
     private String activeAlbumId=null;
@@ -98,27 +98,29 @@ public class MainActivity extends Activity {
         buildUi();
         scaleDetector=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             @Override public boolean onScale(ScaleGestureDetector d){
+                if(folderMode){((GridLayoutManager)grid.getLayoutManager()).setSpanCount(2);return true;}
                 int next=columns+(d.getScaleFactor()<1?1:-1);
                 columns=Math.max(2,Math.min(7,next)); ((GridLayoutManager)grid.getLayoutManager()).setSpanCount(columns); adapter.notifyDataSetChanged(); return true;
             }
         });
-        lastPermissionState=hasPermission();
-        if(lastPermissionState)loadPhotos(); else requestMediaPermissions();
+        lastPermissionState=mediaPermissionState();
+        if(lastPermissionState!=0)loadPhotos(); else requestMediaPermissions();
     }
     @Override protected void onDestroy(){super.onDestroy();scanExecutor.shutdownNow();thumbnailExecutor.shutdownNow();pendingThumbs.clear();thumbnailTargets.clear();cache.evictAll();}
     private String permission(){return Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_IMAGES:Manifest.permission.READ_EXTERNAL_STORAGE;}
-    private boolean hasPermission(){
+    private int mediaPermissionState(){
+        int state=0;
         if(Build.VERSION.SDK_INT>=34){
-            return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
-                ||checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED
-                ||checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)==PackageManager.PERMISSION_GRANTED;
-        }
-        if(Build.VERSION.SDK_INT>=33){
-            return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
-                ||checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED;
-        }
-        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;
+            if(checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED)state|=1;
+            if(checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED)state|=2;
+            if(checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)==PackageManager.PERMISSION_GRANTED)state|=4;
+        }else if(Build.VERSION.SDK_INT>=33){
+            if(checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED)state|=1;
+            if(checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED)state|=2;
+        }else if(checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED)state|=8;
+        return state;
     }
+    private boolean hasPermission(){return mediaPermissionState()!=0;}
     private void requestMediaPermissions(){
         if(Build.VERSION.SDK_INT>=34)requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED},REQUEST);
         else if(Build.VERSION.SDK_INT>=33)requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO},REQUEST);
@@ -127,17 +129,17 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
         super.onRequestPermissionsResult(r,p,g);
         if(r==REQUEST){
-            lastPermissionState=hasPermission();
-            if(lastPermissionState)loadPhotos();
+            lastPermissionState=mediaPermissionState();
+            if(lastPermissionState!=0)loadPhotos();
             else Toast.makeText(this,"Autoriza el acceso a imágenes o videos para continuar.",Toast.LENGTH_LONG).show();
         }
     }
     @Override protected void onResume(){
         super.onResume();
-        boolean granted=hasPermission();
-        if(granted!=lastPermissionState){
-            lastPermissionState=granted;
-            if(granted)loadPhotos();
+        int permissionState=mediaPermissionState();
+        if(permissionState!=lastPermissionState){
+            lastPermissionState=permissionState;
+            if(permissionState!=0)loadPhotos();
             else{
                 photos.clear();visiblePhotos.clear();albums.clear();folders.clear();selected.clear();
                 if(adapter!=null)adapter.notifyDataSetChanged();
