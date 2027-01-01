@@ -372,7 +372,9 @@ public class MainActivity extends Activity {
                     android.util.Log.w("GaleriaPropia","No se pudo consultar el volumen de imágenes "+volumeName,volumeError);
                 }
                 Uri videoCollection=Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q?MediaStore.Video.Media.getContentUri(volumeName):MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-                String[] vp={MediaStore.Video.Media._ID,MediaStore.Video.Media.DISPLAY_NAME,MediaStore.Video.Media.DATE_ADDED,MediaStore.Video.Media.SIZE,MediaStore.Video.Media.BUCKET_DISPLAY_NAME,MediaStore.Video.Media.BUCKET_ID,MediaStore.Video.Media.DATA,MediaStore.MediaColumns.RELATIVE_PATH};
+                String[] vp=Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q
+                    ?new String[]{MediaStore.Video.Media._ID,MediaStore.Video.Media.DISPLAY_NAME,MediaStore.Video.Media.DATE_ADDED,MediaStore.Video.Media.SIZE,MediaStore.Video.Media.BUCKET_DISPLAY_NAME,MediaStore.Video.Media.BUCKET_ID,MediaStore.Video.Media.DATA,MediaStore.MediaColumns.RELATIVE_PATH}
+                    :new String[]{MediaStore.Video.Media._ID,MediaStore.Video.Media.DISPLAY_NAME,MediaStore.Video.Media.DATE_ADDED,MediaStore.Video.Media.SIZE,MediaStore.Video.Media.BUCKET_DISPLAY_NAME,MediaStore.Video.Media.BUCKET_ID,MediaStore.Video.Media.DATA};
                 try(Cursor c=getContentResolver().query(videoCollection,vp,null,null,MediaStore.Video.Media.DATE_ADDED+" DESC")){
                     if(c!=null){
                         int id=c.getColumnIndexOrThrow(MediaStore.Video.Media._ID),name=c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME);
@@ -431,7 +433,7 @@ public class MainActivity extends Activity {
                 int colon=documentId.indexOf(':');
                 if(colon<0)continue;
                 String volume=documentId.substring(0,colon);
-                if("primary".equalsIgnoreCase(volume))volume=MediaStore.VOLUME_EXTERNAL_PRIMARY;
+                if("primary".equalsIgnoreCase(volume))volume="external_primary";
                 String relative=documentId.substring(colon+1);
                 if(!relative.isEmpty()&&!relative.endsWith("/"))relative+="/";
                 prefixes.add(volume+"::"+relative);
