@@ -171,6 +171,7 @@ public class MainActivity extends Activity {
         history.clear();
         albumMode=false;
         folderMode=true;
+        ((GridLayoutManager)grid.getLayoutManager()).setSpanCount(2);
         filter="";
         activeAlbumId=null;
         activeFolderId=null;
@@ -193,6 +194,7 @@ public class MainActivity extends Activity {
         if(activeFolderId!=null){
             activeFolderId=null;
             folderMode=true;
+            ((GridLayoutManager)grid.getLayoutManager()).setSpanCount(2);
             albumMode=false;
             activeAlbumId=null;
             filter="";
@@ -302,6 +304,7 @@ public class MainActivity extends Activity {
                         Folder folderEntry=folderMap.get(folderKey);
                         if(folderEntry==null){String clean=relative.endsWith("/")?relative.substring(0,relative.length()-1):relative;int slash=clean.lastIndexOf("/");String display=slash>=0?clean.substring(slash+1):clean;if(display.isEmpty())display=folder;folderEntry=new Folder(folderKey,volumeName+" / "+relative,display,uri);folderMap.put(folderKey,folderEntry);}
                         folderEntry.count++;
+                        if(folderEntry.previews.size()<4)folderEntry.previews.add(uri);
                         Album a=albumMap.get(albumKey);
                         if(a==null){a=new Album(albumKey,folder,uri);albumMap.put(albumKey,a);}
                         a.count++;
@@ -677,9 +680,11 @@ public class MainActivity extends Activity {
         class PhotoHolder extends RecyclerView.ViewHolder{
             final FrameLayout cell;
             final ImageView image;
+            final GridLayout previewGrid;
+            final ImageView[] previewImages;
             final TextView label,videoMark,selectionMark;
-            PhotoHolder(FrameLayout root,ImageView photo,TextView caption,TextView mark,TextView selection){
-                super(root);cell=root;image=photo;label=caption;videoMark=mark;selectionMark=selection;
+            PhotoHolder(FrameLayout root,ImageView photo,GridLayout previews,ImageView[] previewItems,TextView caption,TextView mark,TextView selection){
+                super(root);cell=root;image=photo;previewGrid=previews;previewImages=previewItems;label=caption;videoMark=mark;selectionMark=selection;
             }
         }
 
@@ -700,7 +705,22 @@ public class MainActivity extends Activity {
             image.setClickable(false);
             image.setFocusable(false);
             cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
-            TextView label=text("",11,WHITE);
+            GridLayout previews=new GridLayout(MainActivity.this);
+            previews.setColumnCount(2);previews.setRowCount(2);
+            previews.setVisibility(View.GONE);
+            ImageView[] previewItems=new ImageView[4];
+            for(int i=0;i<4;i++){
+                ImageView thumb=new ImageView(MainActivity.this);
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                GridLayout.LayoutParams thumbLp=new GridLayout.LayoutParams();
+                thumbLp.width=0;thumbLp.height=0;
+                thumbLp.columnSpec=GridLayout.spec(i%2,1,1f);
+                thumbLp.rowSpec=GridLayout.spec(i/2,1,1f);
+                thumbLp.setMargins(1,1,1,1);
+                previews.addView(thumb,thumbLp);previewItems[i]=thumb;
+            }
+            cell.addView(previews,new FrameLayout.LayoutParams(-1,-1));
+            TextView label=text("",13,WHITE);
             label.setGravity(Gravity.BOTTOM);
             label.setPadding(8,24,6,7);
             label.setBackgroundColor(0x88000000);
@@ -716,7 +736,7 @@ public class MainActivity extends Activity {
             RecyclerView.LayoutParams lp=new RecyclerView.LayoutParams(-1,width);
             lp.setMargins(1,1,1,1);
             cell.setLayoutParams(lp);
-            return new PhotoHolder(cell,image,label,videoMark,selection);
+            return new PhotoHolder(cell,image,previews,previewItems,label,videoMark,selection);
         }
 
         @Override public void onBindViewHolder(PhotoHolder holder,int position){
@@ -725,10 +745,20 @@ public class MainActivity extends Activity {
                 holder.videoMark.setVisibility(View.GONE);
                 holder.selectionMark.setVisibility(View.GONE);
                 holder.label.setVisibility(View.VISIBLE);
-                holder.label.setText(folder.displayName+" · "+folder.count+"\n"+folder.fullPath);
-                holder.label.setMaxLines(2);
+                holder.label.setText(folder.displayName);
+                holder.label.setMaxLines(1);
                 holder.cell.setBackgroundColor(BLACK);
-                loadThumb(folder.cover,holder.image);
+                holder.image.setVisibility(View.GONE);
+                holder.previewGrid.setVisibility(View.VISIBLE);
+                for(int i=0;i<4;i++){
+                    if(i<folder.previews.size()){
+                        holder.previewImages[i].setVisibility(View.VISIBLE);
+                        loadThumb(folder.previews.get(i),holder.previewImages[i]);
+                    }else{
+                        holder.previewImages[i].setVisibility(View.INVISIBLE);
+                        holder.previewImages[i].setImageDrawable(null);
+                    }
+                }
                 holder.cell.setOnLongClickListener(null);
                 holder.cell.setOnClickListener(v->{
                     android.util.Log.d("GaleriaPropia","Open folder "+folder.id);
@@ -739,6 +769,8 @@ public class MainActivity extends Activity {
                 Album album=albums.get(position);
                 holder.videoMark.setVisibility(View.GONE);
                 holder.selectionMark.setVisibility(View.GONE);
+                holder.previewGrid.setVisibility(View.GONE);
+                holder.image.setVisibility(View.VISIBLE);
                 holder.label.setVisibility(View.VISIBLE);
                 holder.label.setText(album.name+" · "+album.count);
                 holder.cell.setBackgroundColor(BLACK);
@@ -752,6 +784,8 @@ public class MainActivity extends Activity {
             }else{
                 Photo photo=visiblePhotos.get(position);
                 Uri uri=photo.uri;
+                holder.previewGrid.setVisibility(View.GONE);
+                holder.image.setVisibility(View.VISIBLE);
                 holder.label.setVisibility(View.GONE);
                 holder.videoMark.setVisibility(photo.video?View.VISIBLE:View.GONE);
                 holder.cell.setBackgroundColor(BLACK);
@@ -829,6 +863,7 @@ public class MainActivity extends Activity {
     private void openFolder(Folder folder){
         history.clear();
         folderMode=false;
+        ((GridLayoutManager)grid.getLayoutManager()).setSpanCount(columns);
         albumMode=false;
         filter="";
         activeAlbumId=null;
@@ -841,5 +876,5 @@ public class MainActivity extends Activity {
     private static class NavState{final boolean albumMode,folderMode;final String filter,albumId;NavState(boolean a,boolean fm,String f,String id){albumMode=a;folderMode=fm;filter=f;albumId=id;}}
     private static class Photo{final Uri uri;final String name,folder,bucketId,volumeName,path,folderId;final long date,size;final boolean video;Photo(Uri u,String n,long d,long s,String f,String b,String v,String p,String fi,boolean isVideo){uri=u;name=n;date=d;size=s;folder=f;bucketId=b;volumeName=v;path=p;folderId=fi;video=isVideo;}}
     private static class Album{final String id,name;final Uri cover;int count=0;Album(String i,String n,Uri u){id=i;name=n;cover=u;}}
-    private static class Folder{final String id,fullPath,displayName;final Uri cover;int count=0;Folder(String i,String p,String n,Uri u){id=i;fullPath=p;displayName=n;cover=u;}}
+    private static class Folder{final String id,fullPath,displayName;final Uri cover;final ArrayList<Uri> previews=new ArrayList<>();int count=0;Folder(String i,String p,String n,Uri u){id=i;fullPath=p;displayName=n;cover=u;}}
 }
