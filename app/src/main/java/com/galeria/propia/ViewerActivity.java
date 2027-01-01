@@ -21,14 +21,18 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 public class ViewerActivity extends Activity {
     private static ArrayList<String> photoItems = new ArrayList<>();
     public static void setPhotoItems(ArrayList<String> items) { photoItems = new ArrayList<>(items); }
 
-    private final ExecutorService decoder=Executors.newSingleThreadExecutor();
+    // Keep only the newest pending swipe decode; rapid swipes cannot build an unbounded queue.
+    private final ThreadPoolExecutor decoder=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<Runnable>(1),r->{Thread t=new Thread(r,"gallery-image-decoder");t.setPriority(Thread.NORM_PRIORITY-1);return t;},
+        new ThreadPoolExecutor.DiscardOldestPolicy());
     private final Handler main=new Handler(Looper.getMainLooper());
     private ImageView image;
     private ProgressBar progress;
@@ -66,6 +70,7 @@ public class ViewerActivity extends Activity {
                 float applied=next/currentScale;
                 imageMatrix.postScale(applied,applied,detector.getFocusX(),detector.getFocusY());
                 currentScale=next;
+                clampImageMatrix();
                 image.setImageMatrix(imageMatrix);
                 return true;
             }
@@ -74,12 +79,13 @@ public class ViewerActivity extends Activity {
             @Override public boolean onDown(MotionEvent e){lastX=e.getX();lastY=e.getY();return true;}
             @Override public boolean onDoubleTap(MotionEvent e){
                 if(currentScale>1.05f) resetZoom();
-                else {currentScale=2.5f;imageMatrix.postScale(2.5f,2.5f,e.getX(),e.getY());image.setImageMatrix(imageMatrix);}
+                else {currentScale=2.5f;imageMatrix.postScale(2.5f,2.5f,e.getX(),e.getY());clampImageMatrix();image.setImageMatrix(imageMatrix);}
                 return true;
             }
             @Override public boolean onScroll(MotionEvent first,MotionEvent current,float dx,float dy){
                 if(currentScale>1.01f){
                     imageMatrix.postTranslate(-dx,-dy);
+                    clampImageMatrix();
                     image.setImageMatrix(imageMatrix);
                     return true;
                 }
@@ -136,6 +142,18 @@ public class ViewerActivity extends Activity {
         float dx=(vw-iw*scale)/2f,dy=(vh-ih*scale)/2f;
         baseMatrix.reset();baseMatrix.setScale(scale,scale);baseMatrix.postTranslate(dx,dy);
         imageMatrix.set(baseMatrix);currentScale=1f;image.setImageMatrix(imageMatrix);
+    }
+    private void clampImageMatrix(){
+        if(image.getDrawable()==null||image.getWidth()<=0||image.getHeight()<=0)return;
+        float[] values=new float[9];imageMatrix.getValues(values);
+        float width=image.getDrawable().getIntrinsicWidth()*values[Matrix.MSCALE_X];
+        float height=image.getDrawable().getIntrinsicHeight()*values[Matrix.MSCALE_Y];
+        float x=values[Matrix.MTRANS_X],y=values[Matrix.MTRANS_Y];
+        if(width<=image.getWidth())x=(image.getWidth()-width)/2f;
+        else x=Math.max(image.getWidth()-width,Math.min(0,x));
+        if(height<=image.getHeight())y=(image.getHeight()-height)/2f;
+        else y=Math.max(image.getHeight()-height,Math.min(0,y));
+        values[Matrix.MTRANS_X]=x;values[Matrix.MTRANS_Y]=y;imageMatrix.setValues(values);
     }
     private void resetZoom(){currentScale=1f;imageMatrix.set(baseMatrix);image.setImageMatrix(imageMatrix);}
 
