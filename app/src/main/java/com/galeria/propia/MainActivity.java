@@ -462,10 +462,10 @@ public class MainActivity extends Activity {
     }
     private void showMainMenu(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
-        String[] items={"Carpetas","Buscar","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
+        String[] items={"Carpetas","Almacenamiento externo","Buscar","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
         for(int i=0;i<items.length;i++)pm.getMenu().add(0,i,i,items[i]);
         pm.setOnMenuItemClickListener(item->{switch(item.getItemId()){
-            case 0:setFolderMode();return true;case 1:showSearch();return true;case 2:showSort(anchor);return true;case 3:chooseColumns();return true;case 4:loadPhotos();return true;case 5:about();return true;}return false;});
+            case 0:setFolderMode();return true;case 1:startActivity(new Intent(this,ExternalStorageActivity.class));return true;case 2:showSearch();return true;case 3:showSort(anchor);return true;case 4:chooseColumns();return true;case 5:loadPhotos();return true;case 6:about();return true;}return false;});
         pm.show();
     }
     private void showOptions(View anchor){
@@ -1147,6 +1147,14 @@ public class MainActivity extends Activity {
         }
     }
     private void loadThumb(Uri uri,ImageView target){
+        Photo item=findPhoto(uri);
+        loadThumb(uri,target,item==null?null:item.path,item!=null&&item.video);
+    }
+    private Photo findPhoto(Uri uri){
+        for(Photo p:photos)if(p.uri.equals(uri))return p;
+        return null;
+    }
+    private void loadThumb(Uri uri,ImageView target,String filePath,boolean videoHint){
         String key=uri.toString();
         target.setTag(key);
         Bitmap cached=cache.get(key);
@@ -1159,50 +1167,65 @@ public class MainActivity extends Activity {
         try{
             thumbnailExecutor.execute(()->{
                 Bitmap bitmap=null;
-                boolean isVideo=false;
+                boolean isVideo=videoHint;
                 try{
                     String mime=getContentResolver().getType(uri);
-                    isVideo=mime!=null&&mime.startsWith("video/");
+                    isVideo=isVideo||(mime!=null&&mime.startsWith("video/"));
                 }catch(Exception ignored){}
-                // Extract video frames directly first. Some Android/OEM MediaStore
-                // providers return null for loadThumbnail even for readable videos.
+                if(!isVideo&&filePath!=null){
+                    String lower=filePath.toLowerCase(Locale.ROOT);
+                    isVideo=lower.endsWith(".mp4")||lower.endsWith(".mkv")||lower.endsWith(".mov")||lower.endsWith(".3gp")||lower.endsWith(".avi")||lower.endsWith(".webm")||lower.endsWith(".m4v");
+                }
                 if(isVideo){
-                    android.media.MediaMetadataRetriever retriever=null;
-                    try{
-                        retriever=new android.media.MediaMetadataRetriever();
-                        retriever.setDataSource(MainActivity.this,uri);
-                        bitmap=retriever.getFrameAtTime(0L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                        if(bitmap==null)bitmap=retriever.getFrameAtTime(1000000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                        if(bitmap==null)bitmap=retriever.getFrameAtTime(-1L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                    }catch(Exception videoError){
-                        android.util.Log.w("GaleriaPropia","No se pudo extraer portada del video "+uri,videoError);
-                    }finally{
-                        if(retriever!=null)try{retriever.release();}catch(Exception ignored){}
+                    // First try the real filesystem path. On some Xiaomi/MIUI
+                    // MediaStore URI frame extraction returns null while path decoding works.
+                    if(filePath!=null&&!filePath.isEmpty()){
+                        try{
+                            if(Build.VERSION.SDK_INT>=29){
+                                bitmap=android.media.ThumbnailUtils.createVideoThumbnail(
+                                    new java.io.File(filePath),new android.util.Size(384,384),null);
+                            }else{
+                                bitmap=android.media.ThumbnailUtils.createVideoThumbnail(
+                                    filePath,android.provider.MediaStore.Video.Thumbnails.MINI_KIND);
+                            }
+                        }catch(Exception pathError){
+                            android.util.Log.w("GaleriaPropia","No se pudo generar portada desde ruta "+filePath,pathError);
+                        }
+                    }
+                    if(bitmap==null){
+                        android.media.MediaMetadataRetriever retriever=null;
+                        try{
+                            retriever=new android.media.MediaMetadataRetriever();
+                            retriever.setDataSource(MainActivity.this,uri);
+                            bitmap=retriever.getFrameAtTime(1000000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                            if(bitmap==null)bitmap=retriever.getFrameAtTime(-1L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                            if(bitmap==null)bitmap=retriever.getFrameAtTime(0L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        }catch(Exception videoError){
+                            android.util.Log.w("GaleriaPropia","No se pudo extraer fotograma del video "+uri,videoError);
+                        }finally{if(retriever!=null)try{retriever.release();}catch(Exception ignored){}}
+                    }
+                    if(bitmap==null){
+                        try{
+                            long id=ContentUris.parseId(uri);
+                            bitmap=MediaStore.Video.Thumbnails.getThumbnail(getContentResolver(),id,MediaStore.Video.Thumbnails.MINI_KIND,null);
+                        }catch(Exception legacyError){android.util.Log.d("GaleriaPropia","MediaStore no entregó portada "+uri,legacyError);}
                     }
                 }
                 if(bitmap==null){
                     try{
-                        if(Build.VERSION.SDK_INT>=29)bitmap=getContentResolver().loadThumbnail(uri,new android.util.Size(256,256),null);
+                        if(Build.VERSION.SDK_INT>=29)bitmap=getContentResolver().loadThumbnail(uri,new android.util.Size(384,384),null);
                         else{
-                            android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();
-                            o.inSampleSize=4;
-                            try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
-                                if(in!=null)bitmap=android.graphics.BitmapFactory.decodeStream(in,null,o);
-                            }
+                            android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=4;
+                            try(java.io.InputStream in=getContentResolver().openInputStream(uri)){if(in!=null)bitmap=android.graphics.BitmapFactory.decodeStream(in,null,o);}
                         }
-                    }catch(Exception first){
-                        android.util.Log.d("GaleriaPropia","MediaStore no entregó miniatura para "+uri,first);
-                    }
+                    }catch(Exception first){android.util.Log.d("GaleriaPropia","No se pudo cargar miniatura "+uri,first);}
                 }
-                // Keep cached video covers small to avoid retaining full-resolution frames.
-                if(bitmap!=null&&isVideo){
-                    int max=384;
-                    int longest=Math.max(bitmap.getWidth(),bitmap.getHeight());
+                if(bitmap!=null){
+                    int max=isVideo?384:512;int longest=Math.max(bitmap.getWidth(),bitmap.getHeight());
                     if(longest>max){
                         float scale=(float)max/(float)longest;
                         Bitmap scaled=Bitmap.createScaledBitmap(bitmap,Math.max(1,Math.round(bitmap.getWidth()*scale)),Math.max(1,Math.round(bitmap.getHeight()*scale)),true);
-                        if(scaled!=bitmap)bitmap.recycle();
-                        bitmap=scaled;
+                        if(scaled!=bitmap)bitmap.recycle();bitmap=scaled;
                     }
                 }
                 Bitmap result=bitmap;
@@ -1214,14 +1237,13 @@ public class MainActivity extends Activity {
                             ImageView imageView=reference.get();
                             if(imageView!=null&&key.equals(imageView.getTag()))imageView.setImageBitmap(result);
                         }
+                    }else if(result==null){
+                        android.util.Log.w("GaleriaPropia","Miniatura no disponible para "+uri+" (video="+isVideo+")");
                     }
-                    thumbnailTargets.remove(key);
-                    pendingThumbs.remove(key);
+                    thumbnailTargets.remove(key);pendingThumbs.remove(key);
                 });
             });
-        }catch(RejectedExecutionException saturated){
-            thumbnailTargets.remove(key);pendingThumbs.remove(key);
-        }
+        }catch(RejectedExecutionException saturated){thumbnailTargets.remove(key);pendingThumbs.remove(key);}
     }
     private void openFolder(Folder folder){
         RecyclerView.LayoutManager currentManager=grid.getLayoutManager();
