@@ -43,7 +43,7 @@ import java.util.concurrent.Executors;
  * Independent SAF-based browser for removable USB and SD-card storage.
  * All file IO is streamed off the main thread; persistent tree grants survive restarts.
  */
-// Version 0.17.0: removable-storage browser, SAF transfers and async previews.
+// Version 0.17.0: removable-storage browser, SAF transfers, auto-detection and async previews.
 public class ExternalStorageActivity extends Activity {
     private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa;
     private static final int PICK_EXTERNAL=71, PICK_INTERNAL_DEST=72, PICK_INTERNAL_SOURCE=73, PICK_INTERNAL_FILES=74;
