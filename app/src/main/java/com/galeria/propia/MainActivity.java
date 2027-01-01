@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private final ExecutorService scanExecutor=Executors.newSingleThreadExecutor();
     private final ThreadPoolExecutor thumbnailExecutor=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(96),r->{Thread t=new Thread(r,"gallery-thumbnail");t.setPriority(Thread.NORM_PRIORITY-1);return t;},new ThreadPoolExecutor.AbortPolicy());
     private final java.util.Set<String> pendingThumbs=ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String,java.util.concurrent.CopyOnWriteArrayList<java.lang.ref.WeakReference<ImageView>>> thumbnailTargets=new ConcurrentHashMap<>();
     private final Handler main=new Handler(Looper.getMainLooper());
     private final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(24*1024*1024){
         @Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}
@@ -73,6 +74,7 @@ public class MainActivity extends Activity {
     private PhotoAdapter adapter;
     private TextView title,status,photosTab,albumsTab,foldersTab;
     private boolean albumMode=false,folderMode=true,searchMode=false;
+    private boolean lastPermissionState=false;
     private String filter="",sort="name";
     private boolean folderAscending=true;
     private String activeAlbumId=null;
@@ -100,12 +102,49 @@ public class MainActivity extends Activity {
                 columns=Math.max(2,Math.min(7,next)); ((GridLayoutManager)grid.getLayoutManager()).setSpanCount(columns); adapter.notifyDataSetChanged(); return true;
             }
         });
-        if(hasPermission())loadPhotos(); else if(Build.VERSION.SDK_INT>=33)requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO},REQUEST); else requestPermissions(new String[]{permission()},REQUEST);
+        lastPermissionState=hasPermission();
+        if(lastPermissionState)loadPhotos(); else requestMediaPermissions();
     }
-    @Override protected void onDestroy(){super.onDestroy();scanExecutor.shutdownNow();thumbnailExecutor.shutdownNow();pendingThumbs.clear();}
+    @Override protected void onDestroy(){super.onDestroy();scanExecutor.shutdownNow();thumbnailExecutor.shutdownNow();pendingThumbs.clear();thumbnailTargets.clear();cache.evictAll();}
     private String permission(){return Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_IMAGES:Manifest.permission.READ_EXTERNAL_STORAGE;}
-    private boolean hasPermission(){return Build.VERSION.SDK_INT>=33?(checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED&&checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED):checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;}
-    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==REQUEST&&hasPermission())loadPhotos();else Toast.makeText(this,"Autoriza el acceso a tus fotografías para continuar.",Toast.LENGTH_LONG).show();}
+    private boolean hasPermission(){
+        if(Build.VERSION.SDK_INT>=34){
+            return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
+                ||checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED
+                ||checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)==PackageManager.PERMISSION_GRANTED;
+        }
+        if(Build.VERSION.SDK_INT>=33){
+            return checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)==PackageManager.PERMISSION_GRANTED
+                ||checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)==PackageManager.PERMISSION_GRANTED;
+        }
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;
+    }
+    private void requestMediaPermissions(){
+        if(Build.VERSION.SDK_INT>=34)requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED},REQUEST);
+        else if(Build.VERSION.SDK_INT>=33)requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO},REQUEST);
+        else requestPermissions(new String[]{permission()},REQUEST);
+    }
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
+        super.onRequestPermissionsResult(r,p,g);
+        if(r==REQUEST){
+            lastPermissionState=hasPermission();
+            if(lastPermissionState)loadPhotos();
+            else Toast.makeText(this,"Autoriza el acceso a imágenes o videos para continuar.",Toast.LENGTH_LONG).show();
+        }
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        boolean granted=hasPermission();
+        if(granted!=lastPermissionState){
+            lastPermissionState=granted;
+            if(granted)loadPhotos();
+            else{
+                photos.clear();visiblePhotos.clear();albums.clear();folders.clear();selected.clear();
+                if(adapter!=null)adapter.notifyDataSetChanged();
+                updateStatus();
+            }
+        }
+    }
 
     private TextView text(String value,int size,int color){
         TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);return t;
@@ -399,7 +438,7 @@ public class MainActivity extends Activity {
             pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
             pm.getMenu().add("Cancelar selección").setOnMenuItemClickListener(i->{selected.clear();adapter.notifyDataSetChanged();updateStatus();return true;});
         }else{
-            pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
+            if(!folderMode&&!albumMode)pm.getMenu().add("Seleccionar todo").setOnMenuItemClickListener(i->{selectAll();return true;});
             pm.getMenu().add("Ordenar").setOnMenuItemClickListener(i->{showSort(anchor);return true;});
             pm.getMenu().add("Ocultar carpeta…").setOnMenuItemClickListener(i->{chooseFolderToHide();return true;});
             pm.getMenu().add("Mostrar carpetas ocultas").setOnMenuItemClickListener(i->{showHiddenFolders();return true;});
@@ -558,7 +597,18 @@ public class MainActivity extends Activity {
     }
     private void showSearch(){
         EditText input=new EditText(this);input.setSingleLine(true);input.setHint("Ej.: nombre:foto carpeta:viaje fecha:2026-12-01");input.setInputType(InputType.TYPE_CLASS_TEXT);input.setTextColor(WHITE);input.setHintTextColor(MUTED);input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        new AlertDialog.Builder(this).setTitle("Buscar").setView(input).setPositiveButton("Buscar",(d,w)->{filter=input.getText().toString().trim().toLowerCase(Locale.ROOT);albumMode=false;activeAlbumId=null;rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();}).setNeutralButton("Limpiar",(d,w)->{filter="";activeAlbumId=null;rebuildVisiblePhotos();adapter.notifyDataSetChanged();}).setNegativeButton("Cancelar",null).show();
+        new AlertDialog.Builder(this).setTitle("Buscar").setView(input)
+            .setPositiveButton("Buscar",(d,w)->{
+                history.clear();filter=input.getText().toString().trim().toLowerCase(Locale.ROOT);
+                folderMode=false;albumMode=false;activeAlbumId=null;activeFolderId=null;
+                ((GridLayoutManager)grid.getLayoutManager()).setSpanCount(columns);
+                applySort();updateHeader();adapter.notifyDataSetChanged();
+            })
+            .setNeutralButton("Limpiar",(d,w)->{
+                history.clear();filter="";folderMode=false;albumMode=false;activeAlbumId=null;activeFolderId=null;
+                ((GridLayoutManager)grid.getLayoutManager()).setSpanCount(columns);
+                rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
+            }).setNegativeButton("Cancelar",null).show();
     }
     private void chooseFolderToHide(){
         new AlertDialog.Builder(this).setTitle("Ocultar carpeta")
@@ -842,16 +892,27 @@ public class MainActivity extends Activity {
         }
     }
     private void loadThumb(Uri uri,ImageView target){
-        String key=uri.toString();target.setTag(key);Bitmap cached=cache.get(key);
+        String key=uri.toString();
+        target.setTag(key);
+        Bitmap cached=cache.get(key);
         if(cached!=null){target.setImageBitmap(cached);return;}
         target.setImageDrawable(null);
+        java.util.concurrent.CopyOnWriteArrayList<java.lang.ref.WeakReference<ImageView>> targets=
+            thumbnailTargets.computeIfAbsent(key,k->new java.util.concurrent.CopyOnWriteArrayList<>());
+        targets.add(new java.lang.ref.WeakReference<>(target));
         if(!pendingThumbs.add(key))return;
         try{
             thumbnailExecutor.execute(()->{
                 Bitmap bitmap=null;
                 try{
                     if(Build.VERSION.SDK_INT>=29)bitmap=getContentResolver().loadThumbnail(uri,new android.util.Size(192,192),null);
-                    else{android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inSampleSize=4;try(java.io.InputStream in=getContentResolver().openInputStream(uri)){bitmap=android.graphics.BitmapFactory.decodeStream(in,null,o);}}
+                    else{
+                        android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();
+                        o.inSampleSize=4;
+                        try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
+                            if(in!=null)bitmap=android.graphics.BitmapFactory.decodeStream(in,null,o);
+                        }
+                    }
                 }catch(Exception first){
                     try{
                         android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();
@@ -863,23 +924,30 @@ public class MainActivity extends Activity {
                             android.graphics.BitmapFactory.Options opts=new android.graphics.BitmapFactory.Options();
                             int sample=1;
                             while((bounds.outWidth/(sample*2)>192||bounds.outHeight/(sample*2)>192)&&sample<32)sample*=2;
-                            opts.inSampleSize=sample;
-                            opts.inPreferredConfig=Bitmap.Config.RGB_565;
+                            opts.inSampleSize=sample;opts.inPreferredConfig=Bitmap.Config.RGB_565;
                             try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
                                 if(in!=null)bitmap=android.graphics.BitmapFactory.decodeStream(in,null,opts);
                             }
                         }
                     }catch(Exception ignored){}
-                }finally{pendingThumbs.remove(key);}
-                if(bitmap!=null){cache.put(key,bitmap);Bitmap result=bitmap;main.post(()->{
-                    if(isFinishing()||isDestroyed())return;
-                    if(key.equals(target.getTag()))target.setImageBitmap(result);
-                    // A recycled holder may have rebound while this key was pending.
-                    // Rebinding visible holders lets every matching cell read the cache.
-                    if(adapter!=null)adapter.notifyDataSetChanged();
-                });}
+                }
+                Bitmap result=bitmap;
+                main.post(()->{
+                    if(result!=null&&!isFinishing()&&!isDestroyed()){
+                        cache.put(key,result);
+                        java.util.concurrent.CopyOnWriteArrayList<java.lang.ref.WeakReference<ImageView>> waiting=thumbnailTargets.get(key);
+                        if(waiting!=null)for(java.lang.ref.WeakReference<ImageView> reference:waiting){
+                            ImageView imageView=reference.get();
+                            if(imageView!=null&&key.equals(imageView.getTag()))imageView.setImageBitmap(result);
+                        }
+                    }
+                    thumbnailTargets.remove(key);
+                    pendingThumbs.remove(key);
+                });
             });
-        }catch(RejectedExecutionException saturated){pendingThumbs.remove(key);}
+        }catch(RejectedExecutionException saturated){
+            thumbnailTargets.remove(key);pendingThumbs.remove(key);
+        }
     }
     private void openFolder(Folder folder){
         history.clear();
