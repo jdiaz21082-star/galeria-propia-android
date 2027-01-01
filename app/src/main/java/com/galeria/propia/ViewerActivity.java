@@ -18,7 +18,6 @@ import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.FrameLayout;
 import android.widget.Toast;
-import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -39,7 +38,6 @@ public class ViewerActivity extends Activity {
     private final Matrix baseMatrix=new Matrix();
     private final Matrix imageMatrix=new Matrix();
     private float currentScale=1f;
-    private float lastX,lastY;
     private int index=0;
     private Uri currentUri;
     private ScaleGestureDetector scaleDetector;
@@ -76,7 +74,7 @@ public class ViewerActivity extends Activity {
             }
         });
         gestureDetector=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
-            @Override public boolean onDown(MotionEvent e){lastX=e.getX();lastY=e.getY();return true;}
+            @Override public boolean onDown(MotionEvent e){return true;}
             @Override public boolean onDoubleTap(MotionEvent e){
                 if(currentScale>1.05f) resetZoom();
                 else {currentScale=2.5f;imageMatrix.postScale(2.5f,2.5f,e.getX(),e.getY());clampImageMatrix();image.setImageMatrix(imageMatrix);}
@@ -104,9 +102,6 @@ public class ViewerActivity extends Activity {
         image.setOnTouchListener((v,event)->{
             scaleDetector.onTouchEvent(event);
             gestureDetector.onTouchEvent(event);
-            if(event.getAction()==MotionEvent.ACTION_UP || event.getAction()==MotionEvent.ACTION_CANCEL){
-                lastX=event.getX();lastY=event.getY();
-            }
             return true;
         });
         image.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or_,ob)->{
