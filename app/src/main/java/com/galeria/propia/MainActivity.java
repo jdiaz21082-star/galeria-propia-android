@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
     private final HashSet<Uri> selected=new HashSet<>();
     private final ArrayDeque<NavState> history=new ArrayDeque<>();
     private final ExecutorService scanExecutor=Executors.newSingleThreadExecutor();
+    private final ExecutorService transferExecutor=Executors.newSingleThreadExecutor();
     private final ThreadPoolExecutor thumbnailExecutor=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(96),r->{Thread t=new Thread(r,"gallery-thumbnail");t.setPriority(Thread.NORM_PRIORITY-1);return t;},new ThreadPoolExecutor.AbortPolicy());
     private final java.util.Set<String> pendingThumbs=ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String,java.util.concurrent.CopyOnWriteArrayList<java.lang.ref.WeakReference<ImageView>>> thumbnailTargets=new ConcurrentHashMap<>();
@@ -88,6 +89,7 @@ public class MainActivity extends Activity {
     private final ArrayList<Uri> pendingTransferUris=new ArrayList<>();
     private static final String PREFS="gallery_hidden_folders";
     private String pendingFolderName="";
+    private boolean transferRunning=false,transferAwaitingDelete=false;
     private Uri pendingRenameUri=null;
     private String pendingRenameName=null;
 
@@ -105,7 +107,7 @@ public class MainActivity extends Activity {
         lastPermissionState=mediaPermissionState();
         if(lastPermissionState!=0)loadPhotos(); else requestMediaPermissions();
     }
-    @Override protected void onDestroy(){super.onDestroy();scanExecutor.shutdownNow();thumbnailExecutor.shutdownNow();pendingThumbs.clear();thumbnailTargets.clear();cache.evictAll();}
+    @Override protected void onDestroy(){super.onDestroy();scanExecutor.shutdownNow();transferExecutor.shutdownNow();thumbnailExecutor.shutdownNow();pendingThumbs.clear();thumbnailTargets.clear();cache.evictAll();}
     private String permission(){return Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_IMAGES:Manifest.permission.READ_EXTERNAL_STORAGE;}
     private int mediaPermissionState(){
         int state=0;
@@ -466,6 +468,7 @@ public class MainActivity extends Activity {
         pm.show();
     }
     private void showOptions(View anchor){
+        if(transferRunning||transferAwaitingDelete){Toast.makeText(this,"Espera a que termine la transferencia actual.",Toast.LENGTH_SHORT).show();return;}
         PopupMenu pm=new PopupMenu(this,anchor);
         if(!selected.isEmpty()){
             pm.getMenu().add("Mover a…").setOnMenuItemClickListener(i->{pickTransferDestination("move");return true;});
@@ -620,27 +623,79 @@ public class MainActivity extends Activity {
                 }catch(Exception e){Toast.makeText(this,"No se pudo crear la carpeta en este destino.",Toast.LENGTH_LONG).show();showInternalDestination(tree,parentId);}
             }).setNegativeButton("Cancelar",(d,w)->showInternalDestination(tree,parentId)).show();
     }
-    private void transferSelected(Uri parent){ 
-        try{
-            int done=0;
-            for(Uri source: new ArrayList<>(pendingTransferUris)){
-                Photo p=findPhoto(source);if(p==null)continue;
-                String mime=getContentResolver().getType(source);if(mime==null||mime.isEmpty())mime=p.video?"video/mp4":"image/jpeg";
-                String name=p.name==null?"archivo":p.name;
-                Uri dest=DocumentsContract.createDocument(getContentResolver(),parent,mime,name);
-                if(dest==null)continue;
-                try(java.io.InputStream in=getContentResolver().openInputStream(source);java.io.OutputStream out=getContentResolver().openOutputStream(dest)){
-                    if(in==null||out==null)throw new java.io.IOException("No se pudo abrir el archivo");
-                    byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))>0)out.write(buffer,0,n);
-                }catch(Exception copyError){try{DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}throw copyError;}
-                done++;
-            }
-            if("move".equals(pendingTransfer)&&done==pendingTransferUris.size()){
-                if(Build.VERSION.SDK_INT>=30){startIntentSenderForResult(MediaStore.createDeleteRequest(getContentResolver(),new ArrayList<>(pendingTransferUris)).getIntentSender(),DELETE_REQUEST,null,0,0,0);}
-                else{for(Uri u:pendingTransferUris)getContentResolver().delete(u,null,null);selected.clear();loadPhotos();}
-            }else{selected.clear();adapter.notifyDataSetChanged();updateStatus();Toast.makeText(this,done+" archivo(s) copiados.",Toast.LENGTH_LONG).show();}
-        }catch(Exception e){Toast.makeText(this,"No se completó la operación. Verifica el permiso y el espacio disponible.",Toast.LENGTH_LONG).show();}
+    private void transferSelected(Uri parent){
+        final ArrayList<Photo> items=new ArrayList<>();
+        for(Uri uri:pendingTransferUris){Photo item=findPhoto(uri);if(item!=null)items.add(item);}
+        final ArrayList<Uri> sourceUris=new ArrayList<>();
+        for(Photo item:items)sourceUris.add(item.uri);
+        final int total=items.size();
+        final boolean moving="move".equals(pendingTransfer);
         pendingTransferUris.clear();pendingTransfer="";
+        if(total==0)return;
+        transferRunning=true;grid.setEnabled(false);
+        status.setText("Transfiriendo "+total+" archivo(s)...");
+        try{
+            transferExecutor.execute(()->{
+                int done=0,failed=0,deleted=0;
+                for(Photo item:items){
+                    Uri dest=null;
+                    try{
+                        String mime=getContentResolver().getType(item.uri);
+                        if(mime==null||mime.isEmpty())mime=item.video?"video/mp4":"image/jpeg";
+                        String name=item.name==null?"archivo":item.name;
+                        dest=DocumentsContract.createDocument(getContentResolver(),parent,mime,name);
+                        if(dest==null)throw new java.io.IOException("No se pudo crear el archivo de destino");
+                        try(java.io.InputStream in=getContentResolver().openInputStream(item.uri);
+                            java.io.OutputStream out=getContentResolver().openOutputStream(dest)){
+                            if(in==null||out==null)throw new java.io.IOException("No se pudo abrir el archivo");
+                            byte[] buffer=new byte[65536];int n;
+                            while((n=in.read(buffer))>0)out.write(buffer,0,n);
+                            out.flush();
+                        }
+                        done++;
+                    }catch(Exception copyError){
+                        failed++;
+                        if(dest!=null)try{DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}
+                        android.util.Log.e("GaleriaPropia","Error al transferir "+item.uri,copyError);
+                    }
+                }
+                if(moving&&done==total&&Build.VERSION.SDK_INT<30){
+                    for(Uri uri:sourceUris){
+                        try{if(getContentResolver().delete(uri,null,null)>0)deleted++;}
+                        catch(Exception deleteError){android.util.Log.w("GaleriaPropia","No se pudo borrar el original "+uri,deleteError);}
+                    }
+                }
+                final int completed=done,failedCount=failed,deletedCount=deleted;
+                main.post(()->{
+                    if(isFinishing()||isDestroyed())return;
+                    transferRunning=false;
+                    if(moving&&completed==total&&total>0&&Build.VERSION.SDK_INT>=30){
+                        transferAwaitingDelete=true;
+                        try{
+                            startIntentSenderForResult(MediaStore.createDeleteRequest(getContentResolver(),sourceUris).getIntentSender(),DELETE_REQUEST,null,0,0,0);
+                        }catch(Exception deleteError){
+                            transferAwaitingDelete=false;grid.setEnabled(true);
+                            Toast.makeText(this,"Las copias se completaron, pero los originales se conservaron porque Android no autorizó eliminarlos.",Toast.LENGTH_LONG).show();
+                        }
+                    }else{
+                        grid.setEnabled(true);
+                        if(moving&&completed==total&&total>0&&deletedCount==total){
+                            selected.clear();loadPhotos();
+                            Toast.makeText(this,"Movimiento completado.",Toast.LENGTH_LONG).show();
+                        }else if(!moving&&failedCount==0){
+                            selected.clear();adapter.notifyDataSetChanged();updateStatus();
+                            Toast.makeText(this,completed+" archivo(s) copiados.",Toast.LENGTH_LONG).show();
+                        }else{
+                            Toast.makeText(this,completed+" de "+total+" archivo(s) copiados. Los originales se conservaron cuando no se pudo completar el movimiento; revisa el destino.",Toast.LENGTH_LONG).show();
+                            updateStatus();
+                        }
+                    }
+                });
+            });
+        }catch(RejectedExecutionException rejected){
+            transferRunning=false;grid.setEnabled(true);
+            Toast.makeText(this,"No se pudo iniciar la transferencia. Inténtalo de nuevo.",Toast.LENGTH_LONG).show();
+        }
     }
     private void showSort(View anchor){
         if(folderMode){
@@ -709,7 +764,12 @@ public class MainActivity extends Activity {
             else clearPendingRename();
             return;
         }
-        if(requestCode==DELETE_REQUEST){if(resultCode==RESULT_OK){selected.clear();pendingTransferUris.clear();loadPhotos();Toast.makeText(this,"Elementos eliminados.",Toast.LENGTH_SHORT).show();}return;}
+        if(requestCode==DELETE_REQUEST){
+            transferAwaitingDelete=false;grid.setEnabled(true);
+            if(resultCode==RESULT_OK){selected.clear();pendingTransferUris.clear();loadPhotos();Toast.makeText(this,"Elementos eliminados.",Toast.LENGTH_SHORT).show();}
+            else Toast.makeText(this,"Los originales se conservaron; las copias siguen en el destino.",Toast.LENGTH_LONG).show();
+            return;
+        }
         if(requestCode!=HIDE_FOLDER_REQUEST||resultCode!=RESULT_OK||data==null||data.getData()==null)return;
         Uri tree=data.getData();
         try{
