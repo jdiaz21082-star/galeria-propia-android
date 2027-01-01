@@ -99,7 +99,13 @@ public class ExternalStorageActivity extends Activity {
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);return t;
     }
     private Button button(String s){
-        Button b=new Button(this);b.setText(s);b.setTextColor(WHITE);b.setAllCaps(false);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff242424));return b;
+        Button b=new Button(this);
+        b.setText(s);b.setTextColor(WHITE);b.setAllCaps(false);
+        b.setTextSize(14);b.setMinHeight(56);b.setMinimumHeight(56);b.setMinWidth(0);
+        b.setPadding(8,4,8,4);b.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable shape=new android.graphics.drawable.GradientDrawable();
+        shape.setColor(0xff303030);shape.setCornerRadius(12);shape.setStroke(2,0xff666666);
+        b.setBackground(shape);b.setElevation(3);return b;
     }
     private void buildUi(){
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BLACK);
@@ -108,10 +114,11 @@ public class ExternalStorageActivity extends Activity {
         title=label("Almacenamiento externo",20,WHITE);toolbar.addView(title,new LinearLayout.LayoutParams(0,52,1));
         Button more=button("⋮");toolbar.addView(more,new LinearLayout.LayoutParams(48,52));
         more.setOnClickListener(v->showMenu(more));root.addView(toolbar);
-        LinearLayout actions=new LinearLayout(this);actions.setPadding(8,4,8,4);actions.setGravity(Gravity.CENTER_VERTICAL);
-        Button connect=button("Conectar unidad");actions.addView(connect,new LinearLayout.LayoutParams(0,48,1));connect.setOnClickListener(v->pickExternal());
-        Button importBtn=button("Importar");actions.addView(importBtn,new LinearLayout.LayoutParams(0,48,1));importBtn.setOnClickListener(v->importSelected());
-        Button exportBtn=button("Exportar");actions.addView(exportBtn,new LinearLayout.LayoutParams(0,48,1));exportBtn.setOnClickListener(v->pickInternalSource());
+        LinearLayout actions=new LinearLayout(this);actions.setPadding(8,6,8,8);actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button connect=button("Conectar unidad");LinearLayout.LayoutParams tabParams=new LinearLayout.LayoutParams(0,58,1f);tabParams.setMargins(3,0,3,0);actions.addView(connect,tabParams);connect.setOnClickListener(v->pickExternal());
+        Button importBtn=button("Importar");LinearLayout.LayoutParams importParams=new LinearLayout.LayoutParams(0,58,1f);importParams.setMargins(3,0,3,0);actions.addView(importBtn,importParams);importBtn.setOnClickListener(v->importSelected());
+        Button exportBtn=button("Exportar");LinearLayout.LayoutParams exportParams=new LinearLayout.LayoutParams(0,58,1f);exportParams.setMargins(3,0,3,0);actions.addView(exportBtn,exportParams);exportBtn.setOnClickListener(v->pickInternalSource());
         root.addView(actions);
         status=label("Conecta una memoria USB o selecciona una unidad.",12,MUTED);status.setPadding(14,5,14,5);root.addView(status);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setVisibility(View.GONE);root.addView(progress,new LinearLayout.LayoutParams(-1,4));
