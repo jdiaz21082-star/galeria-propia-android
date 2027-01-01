@@ -676,6 +676,7 @@ public class MainActivity extends Activity {
                     transferRunning=false;
                     if(moving&&completed==total&&total>0&&Build.VERSION.SDK_INT>=30){
                         transferAwaitingDelete=true;
+                        status.setText("Esperando confirmación para eliminar los originales...");
                         try{
                             startIntentSenderForResult(MediaStore.createDeleteRequest(getContentResolver(),sourceUris).getIntentSender(),DELETE_REQUEST,null,0,0,0);
                         }catch(Exception deleteError){
@@ -777,9 +778,11 @@ public class MainActivity extends Activity {
             return;
         }
         if(requestCode==DELETE_REQUEST){
-            transferAwaitingDelete=false;grid.setEnabled(true);
-            if(resultCode==RESULT_OK){selected.clear();pendingTransferUris.clear();loadPhotos();Toast.makeText(this,"Elementos eliminados.",Toast.LENGTH_SHORT).show();}
-            else Toast.makeText(this,"Los originales se conservaron; las copias siguen en el destino.",Toast.LENGTH_LONG).show();
+            boolean wasTransfer=transferAwaitingDelete;
+            transferAwaitingDelete=false;pendingTransferUris.clear();grid.setEnabled(true);
+            if(resultCode==RESULT_OK){selected.clear();loadPhotos();Toast.makeText(this,"Elementos eliminados.",Toast.LENGTH_SHORT).show();}
+            else if(wasTransfer)Toast.makeText(this,"Los originales se conservaron; las copias siguen en el destino.",Toast.LENGTH_LONG).show();
+            updateStatus();
             return;
         }
         if(requestCode!=HIDE_FOLDER_REQUEST||resultCode!=RESULT_OK||data==null||data.getData()==null)return;
