@@ -454,6 +454,7 @@ public class MainActivity extends Activity {
                 prefixes.add(volume+"::"+relative);
             }catch(Exception ignored){}
         }
+        prefixes.addAll(prefs.getStringSet("dcim_hidden_paths",new HashSet<>()));
         return prefixes;
     }
     private boolean isHiddenFolderKey(String folderKey,HashSet<String> prefixes){
@@ -821,68 +822,66 @@ public class MainActivity extends Activity {
             }).setNegativeButton("Cancelar",null).show();
     }
     private void chooseFolderToHide(){
-        new AlertDialog.Builder(this).setTitle("Ocultar carpeta")
-            .setMessage("Selecciona la carpeta que deseas ocultar. Android solicitará autorización para colocar .nomedia.")
-            .setPositiveButton("Elegir carpeta",(d,w)->launchHideFolderPicker("la carpeta"))
-            .setNegativeButton("Cancelar",null).show();
+        if(activeFolderId==null){Toast.makeText(this,"Abre la carpeta que deseas ocultar y vuelve a intentarlo.",Toast.LENGTH_LONG).show();return;}
+        pendingHideFolderIds.clear();pendingHideFolderIds.add(activeFolderId);pendingHideIndex=0;
+        ensureDcimPermissionAndHide();
     }
     private void beginHideSelectedFolders(){
         pendingHideFolderIds.clear();pendingHideFolderIds.addAll(selectedFolderIds);pendingHideIndex=0;
         if(pendingHideFolderIds.isEmpty())return;
-        selectedFolderIds.clear();adapter.notifyDataSetChanged();launchNextHideFolder();
+        selectedFolderIds.clear();adapter.notifyDataSetChanged();ensureDcimPermissionAndHide();
     }
-    private void launchNextHideFolder(){
-        if(pendingHideIndex>=pendingHideFolderIds.size()){
-            pendingHideFolderIds.clear();pendingHideIndex=0;loadPhotos();
-            Toast.makeText(this,"Proceso de ocultación terminado.",Toast.LENGTH_LONG).show();return;
+    private void ensureDcimPermissionAndHide(){
+        SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
+        String saved=prefs.getString("dcim_tree","");
+        if(saved!=null&&!saved.isEmpty()){
+            try{Uri tree=Uri.parse(saved);DocumentsContract.getTreeDocumentId(tree);hidePendingDcimFolders(tree);return;}
+            catch(Exception ignored){prefs.edit().remove("dcim_tree").apply();}
         }
-        String name="carpeta",id=pendingHideFolderIds.get(pendingHideIndex);
-        for(Folder folder:folders)if(folder.id.equals(id)){name=folder.displayName;break;}
-        launchHideFolderPicker(name);
+        new AlertDialog.Builder(this).setTitle("Autorizar DCIM una sola vez")
+            .setMessage("Selecciona la carpeta DCIM. Eloria guardará este permiso y después podrás ocultar cualquier subcarpeta seleccionada sin volver a abrir el selector.")
+            .setPositiveButton("Seleccionar DCIM",(d,w)->{
+                Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(intent,HIDE_FOLDER_REQUEST);
+            }).setNegativeButton("Cancelar",(d,w)->{pendingHideFolderIds.clear();pendingHideIndex=0;}).show();
     }
-    private void launchHideFolderPicker(String name){
-        Toast.makeText(this,"Selecciona en Android: "+name,Toast.LENGTH_LONG).show();
-        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(intent,HIDE_FOLDER_REQUEST);
-    }
-    private boolean matchesPendingFolder(Uri tree){
-        if(pendingHideFolderIds.isEmpty())return true;
-        String expected=pendingHideFolderIds.get(pendingHideIndex);
-        String documentId=DocumentsContract.getTreeDocumentId(tree);
-        int colon=documentId.indexOf(':');
-        if(colon<0)return false;
-        String volume=documentId.substring(0,colon);
-        if("primary".equalsIgnoreCase(volume))volume="external_primary";
-        String relative=documentId.substring(colon+1);
-        if(!relative.isEmpty()&&!relative.endsWith("/"))relative+="/";
-        return expected.equals(volume+"::"+relative);
-    }
-    private void applyHiddenTree(Uri tree){
-        try{
-            getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            Uri root=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
-            Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
-            boolean exists=false;
-            try(Cursor cur=getContentResolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
-                if(cur!=null)while(cur.moveToNext())if(".nomedia".equals(cur.getString(0)))exists=true;
-            }
-            boolean created=false;
-            if(!exists){
-                Uri marker=DocumentsContract.createDocument(getContentResolver(),root,"application/octet-stream",".nomedia");
-                if(marker==null)throw new java.io.IOException("No se pudo crear .nomedia");
-                created=true;
-            }
-            SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
-            HashSet<String> hidden=new HashSet<>(prefs.getStringSet("uris",new HashSet<>()));
-            HashSet<String> owned=new HashSet<>(prefs.getStringSet("owned_nomedia",new HashSet<>()));
-            hidden.add(tree.toString());if(created)owned.add(tree.toString());
-            prefs.edit().putStringSet("uris",hidden).putStringSet("owned_nomedia",owned).apply();
-            Toast.makeText(this,"Carpeta oculta.",Toast.LENGTH_SHORT).show();
-        }catch(Exception e){
-            android.util.Log.e("GaleriaPropia","No se pudo ocultar la carpeta",e);
-            Toast.makeText(this,"No se pudo ocultar esta carpeta. Comprueba el permiso.",Toast.LENGTH_LONG).show();
+    private void hidePendingDcimFolders(Uri tree){
+        int hiddenCount=0, skipped=0;
+        for(String folderId:new ArrayList<>(pendingHideFolderIds)){
+            String prefix="external_primary::";
+            if(!folderId.startsWith(prefix)){skipped++;continue;}
+            String relative=folderId.substring(prefix.length());
+            while(relative.startsWith("/"))relative=relative.substring(1);
+            while(relative.endsWith("/"))relative=relative.substring(0,relative.length()-1);
+            if(!relative.startsWith("DCIM/")||relative.equals("DCIM")){skipped++;continue;}
+            String documentId="primary:"+relative;
+            try{
+                Uri folderUri=DocumentsContract.buildDocumentUriUsingTree(tree,documentId);
+                Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,documentId);
+                boolean exists=false;
+                try(Cursor cur=getContentResolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
+                    if(cur!=null)while(cur.moveToNext())if(".nomedia".equals(cur.getString(0)))exists=true;
+                }
+                boolean created=false;
+                if(!exists){
+                    Uri marker=DocumentsContract.createDocument(getContentResolver(),folderUri,"application/octet-stream",".nomedia");
+                    if(marker==null)throw new java.io.IOException("No se pudo crear .nomedia");
+                    created=true;
+                }
+                String hiddenPath=prefix+relative+"/";
+                SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
+                HashSet<String> paths=new HashSet<>(prefs.getStringSet("dcim_hidden_paths",new HashSet<>()));
+                HashSet<String> owned=new HashSet<>(prefs.getStringSet("dcim_owned_nomedia_paths",new HashSet<>()));
+                paths.add(hiddenPath);if(created)owned.add(hiddenPath);
+                prefs.edit().putStringSet("dcim_hidden_paths",paths).putStringSet("dcim_owned_nomedia_paths",owned).apply();
+                hiddenCount++;
+            }catch(Exception e){android.util.Log.e("Eloria","No se pudo ocultar "+folderId,e);skipped++;}
         }
+        pendingHideFolderIds.clear();pendingHideIndex=0;
+        loadPhotos();
+        String message=hiddenCount+" carpeta(s) ocultada(s)."+(skipped>0?" "+skipped+" no se pudieron ocultar; solo se admiten subcarpetas de DCIM del almacenamiento interno.":"");
+        Toast.makeText(this,message,Toast.LENGTH_LONG).show();
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
@@ -914,16 +913,23 @@ public class MainActivity extends Activity {
         if(requestCode==HIDE_FOLDER_REQUEST){
             if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null){
                 Uri chosenTree=data.getData();
-                if(!pendingHideFolderIds.isEmpty()&&!matchesPendingFolder(chosenTree)){
-                    Toast.makeText(this,"Elegiste otra carpeta. Selecciona exactamente la carpeta indicada.",Toast.LENGTH_LONG).show();
-                    launchNextHideFolder();return;
+                String documentId=DocumentsContract.getTreeDocumentId(chosenTree);
+                if(!"primary:DCIM".equalsIgnoreCase(documentId)&&!"primary:DCIM/".equalsIgnoreCase(documentId)){
+                    Toast.makeText(this,"Debes seleccionar la carpeta DCIM, no una subcarpeta.",Toast.LENGTH_LONG).show();
+                    pendingHideFolderIds.clear();pendingHideIndex=0;return;
                 }
-                applyHiddenTree(chosenTree);
-                if(!pendingHideFolderIds.isEmpty()){pendingHideIndex++;launchNextHideFolder();}
-                else loadPhotos();
-            }else if(!pendingHideFolderIds.isEmpty()){
+                try{
+                    getContentResolver().takePersistableUriPermission(chosenTree,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("dcim_tree",chosenTree.toString()).apply();
+                    hidePendingDcimFolders(chosenTree);
+                }catch(Exception e){
+                    android.util.Log.e("Eloria","No se pudo guardar el permiso de DCIM",e);
+                    Toast.makeText(this,"No se pudo guardar el permiso de DCIM.",Toast.LENGTH_LONG).show();
+                    pendingHideFolderIds.clear();pendingHideIndex=0;
+                }
+            }else{
                 pendingHideFolderIds.clear();pendingHideIndex=0;
-                Toast.makeText(this,"Se canceló la ocultación restante.",Toast.LENGTH_LONG).show();loadPhotos();
+                Toast.makeText(this,"Se canceló la autorización de DCIM.",Toast.LENGTH_SHORT).show();
             }
             return;
         }
@@ -931,8 +937,11 @@ public class MainActivity extends Activity {
     private void showHiddenFolders(){
         SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
         HashSet<String> hidden=new HashSet<>(prefs.getStringSet("uris",new HashSet<>()));
-        if(hidden.isEmpty()){new AlertDialog.Builder(this).setTitle("Carpetas ocultas").setMessage("No hay carpetas ocultas registradas.").setPositiveButton("Cerrar",null).show();return;}
-        ArrayList<String> values=new ArrayList<>(hidden),labels=new ArrayList<>();
+        HashSet<String> dcimHidden=new HashSet<>(prefs.getStringSet("dcim_hidden_paths",new HashSet<>()));
+        ArrayList<String> values=new ArrayList<>(hidden);
+        for(String path:dcimHidden)values.add("DCIMPATH|"+path);
+        if(values.isEmpty()){new AlertDialog.Builder(this).setTitle("Carpetas ocultas").setMessage("No hay carpetas ocultas registradas.").setPositiveButton("Cerrar",null).show();return;}
+        ArrayList<String> labels=new ArrayList<>();
         for(String value:values){
             String label="Carpeta";
             try{
@@ -960,6 +969,29 @@ public class MainActivity extends Activity {
             }).setNegativeButton("Cerrar",null).show();
     }
     private void restoreHiddenFolder(String value){
+        if(value.startsWith("DCIMPATH|")){
+            String path=value.substring("DCIMPATH|".length());
+            try{
+                SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
+                Uri tree=Uri.parse(prefs.getString("dcim_tree",""));
+                String relative=path.substring("external_primary::".length());
+                while(relative.endsWith("/"))relative=relative.substring(0,relative.length()-1);
+                String documentId="primary:"+relative;
+                Uri folderUri=DocumentsContract.buildDocumentUriUsingTree(tree,documentId);
+                Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,documentId);
+                Uri marker=null;
+                try(Cursor cur=getContentResolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
+                    if(cur!=null)while(cur.moveToNext())if(".nomedia".equals(cur.getString(1))){marker=DocumentsContract.buildDocumentUriUsingTree(tree,cur.getString(0));break;}
+                }
+                HashSet<String> owned=new HashSet<>(prefs.getStringSet("dcim_owned_nomedia_paths",new HashSet<>()));
+                if(marker!=null&&owned.contains(path))DocumentsContract.deleteDocument(getContentResolver(),marker);
+                HashSet<String> paths=new HashSet<>(prefs.getStringSet("dcim_hidden_paths",new HashSet<>()));
+                paths.remove(path);owned.remove(path);
+                prefs.edit().putStringSet("dcim_hidden_paths",paths).putStringSet("dcim_owned_nomedia_paths",owned).apply();
+                Toast.makeText(this,"Carpeta restaurada.",Toast.LENGTH_LONG).show();loadPhotos();
+            }catch(Exception e){android.util.Log.e("Eloria","No se pudo restaurar "+path,e);Toast.makeText(this,"No se pudo restaurar la carpeta. Revisa el permiso DCIM.",Toast.LENGTH_LONG).show();}
+            return;
+        }
         try{
             Uri tree=Uri.parse(value);
             Uri root=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
