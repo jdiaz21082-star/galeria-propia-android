@@ -944,6 +944,12 @@ public class MainActivity extends Activity {
         ArrayList<String> labels=new ArrayList<>();
         for(String value:values){
             String label="Carpeta";
+            if(value.startsWith("DCIMPATH|")){
+                String path=value.substring("DCIMPATH|".length());
+                int slash=path.lastIndexOf('/',path.length()-2);
+                label=slash>=0?path.substring(slash+1,path.length()-1):path;
+                labels.add(label);continue;
+            }
             try{
                 Uri tree=Uri.parse(value);
                 String id=DocumentsContract.getTreeDocumentId(tree);
