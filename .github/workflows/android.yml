@@ -63,3 +63,4 @@ jobs:
 # Trigger build with the complete 0.17.0 OTG implementation.
 
 # Rebuild after adding selected internal media export.
+# 0.17.1: density-independent OTG action controls and video thumbnail fallback.
