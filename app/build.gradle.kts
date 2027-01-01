@@ -7,8 +7,8 @@ android {
         applicationId = "com.galeria.propia.optimizacion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.10.0-selection-tools"
+        versionCode = 19
+        versionName = "0.11.0-internal-folder-picker"
     }
 }
 
