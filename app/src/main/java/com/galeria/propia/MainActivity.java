@@ -233,6 +233,9 @@ public class MainActivity extends Activity {
         rebuildVisiblePhotos();updateHeader();adapter.notifyDataSetChanged();
     }
     @Override public void onBackPressed(){
+        if(!selectedFolderIds.isEmpty()){
+            selectedFolderIds.clear();adapter.notifyDataSetChanged();updateStatus();return;
+        }
         if(!selected.isEmpty()){
             selected.clear();adapter.notifyDataSetChanged();updateStatus();return;
         }
