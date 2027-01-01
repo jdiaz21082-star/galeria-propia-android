@@ -732,7 +732,7 @@ public class MainActivity extends Activity {
             TextView selection=text("✓",20,BLACK);selection.setGravity(Gravity.CENTER);selection.setTypeface(null,android.graphics.Typeface.BOLD);selection.setBackground(new android.graphics.drawable.GradientDrawable());
             android.graphics.drawable.GradientDrawable checkBg=(android.graphics.drawable.GradientDrawable)selection.getBackground();checkBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);checkBg.setColor(WHITE);checkBg.setStroke(2,0xff777777);selection.setVisibility(View.GONE);
             FrameLayout.LayoutParams checkLp=new FrameLayout.LayoutParams(34,34,Gravity.TOP|Gravity.RIGHT);checkLp.setMargins(0,6,6,0);cell.addView(selection,checkLp);
-            int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/columns);
+            int width=Math.max(1,getResources().getDisplayMetrics().widthPixels/(folderMode?2:columns));
             RecyclerView.LayoutParams lp=new RecyclerView.LayoutParams(-1,width);
             lp.setMargins(1,1,1,1);
             cell.setLayoutParams(lp);
