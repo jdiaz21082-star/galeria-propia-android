@@ -348,7 +348,7 @@ public class MainActivity extends Activity {
                 if(isFinishing()||isDestroyed())return;
                 photos.clear();photos.addAll(result);
                 albums.clear();albums.addAll(albumResult);
-                folders.clear();folders.addAll(folderResult);
+                folders.clear();folders.addAll(folderResult);applyFolderSort();
                 selected.retainAll(photoUris());
                 applySort();rebuildVisiblePhotos();
                 updateStatus();adapter.notifyDataSetChanged();
