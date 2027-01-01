@@ -988,6 +988,11 @@ public class MainActivity extends Activity {
         }
 
         @Override public void onBindViewHolder(PhotoHolder holder,int position){
+            int targetHeight=Math.max(1,getResources().getDisplayMetrics().widthPixels/(folderMode?2:columns));
+            ViewGroup.LayoutParams current=holder.cell.getLayoutParams();
+            if(current instanceof RecyclerView.LayoutParams&&current.height!=targetHeight){
+                current.height=targetHeight;holder.cell.setLayoutParams(current);
+            }
             if(folderMode){
                 Folder folder=folders.get(position);
                 holder.videoMark.setVisibility(View.GONE);
