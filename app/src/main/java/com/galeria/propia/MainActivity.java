@@ -261,14 +261,7 @@ public class MainActivity extends Activity {
     private void updateHeader(){
         String folderTitle=null;
         if(activeFolderId!=null){for(Folder f:folders)if(activeFolderId.equals(f.id)){folderTitle=f.displayName;break;}}
-        title.setText(activeFolderId!=null?(folderTitle==null?"Carpeta":folderTitle):(folderMode?"Carpetas":(albumMode?"Álbumes":"Galería")));
-        photosTab.setTextColor(WHITE);albumsTab.setTextColor(WHITE);foldersTab.setTextColor(WHITE);
-        boolean photosActive=!folderMode&&!albumMode&&activeAlbumId==null&&activeFolderId==null;
-        boolean albumsActive=albumMode||activeAlbumId!=null;
-        boolean foldersActive=folderMode||activeFolderId!=null;
-        photosTab.setBackgroundColor(photosActive?0xff333333:BLACK);
-        albumsTab.setBackgroundColor(albumsActive?0xff333333:BLACK);
-        foldersTab.setBackgroundColor(foldersActive?0xff333333:BLACK);
+        title.setText(activeFolderId!=null?(folderTitle==null?"Carpeta":folderTitle):"Carpetas");
         updateStatus();
     }
     private void updateStatus(){
@@ -279,7 +272,8 @@ public class MainActivity extends Activity {
         else if(albumMode)value=albums.size()+" álbumes";
         else if(activeAlbumId!=null)value=visiblePhotos.size()+" fotografías en álbum";
         else value=photos.size()+" fotografías";
-        status.setText(selected.isEmpty()?value:(selected.size()+"/"+visiblePhotos.size()+" seleccionadas"));
+        if(folderMode&&!selectedFolderIds.isEmpty())status.setText(selectedFolderIds.size()+"/"+folders.size()+" carpetas seleccionadas");
+        else status.setText(selected.isEmpty()?value:(selected.size()+"/"+visiblePhotos.size()+" seleccionadas"));
     }
     private void openAlbum(Album album){
         history.push(new NavState(albumMode,folderMode,filter,activeAlbumId));
