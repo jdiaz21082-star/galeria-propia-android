@@ -7,8 +7,8 @@ android {
         applicationId = "com.galeria.propia.optimizacion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.15.0-video-thumbnails"
+        versionCode = 24
+        versionName = "0.16.0-video-covers-scroll-fix"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
