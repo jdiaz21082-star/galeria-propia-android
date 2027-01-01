@@ -663,10 +663,18 @@ public class MainActivity extends Activity {
             try(Cursor cur=getContentResolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
                 if(cur!=null)while(cur.moveToNext())if(".nomedia".equals(cur.getString(0)))exists=true;
             }
-            if(!exists)DocumentsContract.createDocument(getContentResolver(),root,"application/octet-stream",".nomedia");
+            boolean createdMarker=false;
+            if(!exists){
+                Uri marker=DocumentsContract.createDocument(getContentResolver(),root,"application/octet-stream",".nomedia");
+                if(marker==null)throw new java.io.IOException("No se pudo crear .nomedia");
+                createdMarker=true;
+            }
             SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
             HashSet<String> hidden=new HashSet<>(prefs.getStringSet("uris",new HashSet<>()));
-            hidden.add(tree.toString());prefs.edit().putStringSet("uris",hidden).apply();
+            HashSet<String> owned=new HashSet<>(prefs.getStringSet("owned_nomedia",new HashSet<>()));
+            hidden.add(tree.toString());
+            if(createdMarker)owned.add(tree.toString());
+            prefs.edit().putStringSet("uris",hidden).putStringSet("owned_nomedia",owned).apply();
             Toast.makeText(this,"Carpeta oculta. Android actualizará su índice multimedia.",Toast.LENGTH_LONG).show();
             loadPhotos();
         }catch(Exception e){Toast.makeText(this,"No se pudo ocultar la carpeta. Comprueba que concediste permiso de escritura.",Toast.LENGTH_LONG).show();}
@@ -675,9 +683,26 @@ public class MainActivity extends Activity {
         SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
         HashSet<String> hidden=new HashSet<>(prefs.getStringSet("uris",new HashSet<>()));
         if(hidden.isEmpty()){new AlertDialog.Builder(this).setTitle("Carpetas ocultas").setMessage("No hay carpetas ocultas registradas.").setPositiveButton("Cerrar",null).show();return;}
-        String[] entries=hidden.toArray(new String[0]);
+        ArrayList<String> values=new ArrayList<>(hidden),labels=new ArrayList<>();
+        for(String value:values){
+            String label="Carpeta";
+            try{
+                Uri tree=Uri.parse(value);
+                String id=DocumentsContract.getTreeDocumentId(tree);
+                int slash=id.lastIndexOf('/');
+                label=slash>=0?id.substring(slash+1):id;
+                if(label.contains(":"))label=label.substring(label.indexOf(':')+1);
+                if(label.isEmpty())label="Carpeta";
+            }catch(Exception ignored){}
+            labels.add(label);
+        }
+        ArrayList<Integer> order=new ArrayList<>();
+        for(int i=0;i<values.size();i++)order.add(i);
+        order.sort((a,b)->labels.get(a).compareToIgnoreCase(labels.get(b)));
+        String[] entries=new String[order.size()],targets=new String[order.size()];
+        for(int i=0;i<order.size();i++){entries[i]=labels.get(order.get(i));targets[i]=values.get(order.get(i));}
         new AlertDialog.Builder(this).setTitle("Mostrar carpeta oculta")
-            .setItems(entries,(d,which)->restoreHiddenFolder(entries[which])).setNegativeButton("Cerrar",null).show();
+            .setItems(entries,(d,which)->restoreHiddenFolder(targets[which])).setNegativeButton("Cerrar",null).show();
     }
     private void restoreHiddenFolder(String value){
         try{
@@ -688,9 +713,12 @@ public class MainActivity extends Activity {
             try(Cursor cur=getContentResolver().query(children,new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
                 if(cur!=null)while(cur.moveToNext())if(".nomedia".equals(cur.getString(1))){marker=DocumentsContract.buildDocumentUriUsingTree(tree,cur.getString(0));break;}
             }
-            if(marker!=null)DocumentsContract.deleteDocument(getContentResolver(),marker);
             SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
-            HashSet<String> hidden=new HashSet<>(prefs.getStringSet("uris",new HashSet<>()));hidden.remove(value);prefs.edit().putStringSet("uris",hidden).apply();
+            HashSet<String> owned=new HashSet<>(prefs.getStringSet("owned_nomedia",new HashSet<>()));
+            if(marker!=null&&owned.contains(value))DocumentsContract.deleteDocument(getContentResolver(),marker);
+            HashSet<String> hidden=new HashSet<>(prefs.getStringSet("uris",new HashSet<>()));
+            hidden.remove(value);owned.remove(value);
+            prefs.edit().putStringSet("uris",hidden).putStringSet("owned_nomedia",owned).apply();
             Toast.makeText(this,"Carpeta restaurada. Android volverá a indexar sus fotografías.",Toast.LENGTH_LONG).show();loadPhotos();
         }catch(Exception e){Toast.makeText(this,"No se pudo restaurar la carpeta. Revisa los permisos.",Toast.LENGTH_LONG).show();}
     }
