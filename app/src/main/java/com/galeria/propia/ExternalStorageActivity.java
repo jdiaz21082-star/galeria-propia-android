@@ -11,6 +11,7 @@ import android.os.Environment;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.graphics.Bitmap;
+import android.util.LruCache;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -39,6 +40,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Independent SAF-based browser for removable USB and SD-card storage.
@@ -49,6 +55,10 @@ public class ExternalStorageActivity extends Activity {
     private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa;
     private static final int PICK_EXTERNAL=71, PICK_INTERNAL_DEST=72, PICK_INTERNAL_SOURCE=73, PICK_INTERNAL_FILES=74;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
+    // Keep thumbnail work separate from directory scans and file transfers.
+    private final ThreadPoolExecutor thumbnailExecutor=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(48),r->{Thread t=new Thread(r,"otg-gallery-thumbnail");t.setPriority(Thread.MIN_PRIORITY);return t;},new ThreadPoolExecutor.DiscardOldestPolicy());
+    private final java.util.Set<String> pendingThumbs=ConcurrentHashMap.newKeySet();
+    private final LruCache<String,Bitmap> thumbnailCache=new LruCache<String,Bitmap>(20*1024*1024){@Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}};
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ArrayList<DocumentFile> entries=new ArrayList<>();
     private final HashSet<Uri> selected=new HashSet<>();
@@ -94,7 +104,7 @@ public class ExternalStorageActivity extends Activity {
         if(current==null&&!mounted.isEmpty())status.setText("Unidad detectada: "+android.text.TextUtils.join(", ",mounted)+". Pulsa Conectar unidad para autorizar el acceso.");
         else if(current!=null){try{if(!current.exists())status.setText("La unidad se desconectó. Conecta de nuevo el dispositivo.");}catch(Exception e){status.setText("No se puede acceder a la unidad. Comprueba la conexión.");}}
     }
-    @Override protected void onDestroy(){super.onDestroy();io.shutdownNow();}
+    @Override protected void onDestroy(){super.onDestroy();io.shutdownNow();thumbnailExecutor.shutdownNow();pendingThumbs.clear();thumbnailCache.evictAll();}
     private TextView label(String s,int size,int color){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);return t;
     }
@@ -330,18 +340,58 @@ public class ExternalStorageActivity extends Activity {
             DocumentFile f=entries.get(position);Uri uri=f.getUri();boolean folder=f.isDirectory();h.caption.setText((folder?"📁 ":"")+f.getName());h.mark.setVisibility(selected.contains(uri)?View.VISIBLE:View.GONE);
             h.image.setImageDrawable(null);
             if(!folder&&(mimeFromName(f.getName()==null?"":f.getName()).startsWith("image/")||mimeFromName(f.getName()==null?"":f.getName()).startsWith("video/"))){
-                final String key=uri.toString();h.image.setTag(key);
-                io.execute(()->{Bitmap b=null;try{if(android.os.Build.VERSION.SDK_INT>=29)b=getContentResolver().loadThumbnail(uri,new android.util.Size(320,320),null);}catch(Exception ignored){}
-                    Bitmap result=b;main.post(()->{if(result!=null&&key.equals(h.image.getTag()))h.image.setImageBitmap(result);});});
-            }else{h.image.setTag(null);h.image.setBackgroundColor(folder?0xff181818:BLACK);}
+                loadExternalThumbnail(uri,h.image);
+            }else{h.image.setTag(null);h.image.setImageDrawable(null);h.image.setBackgroundColor(folder?0xff181818:BLACK);}
             h.cell.setOnLongClickListener(v->{if(selected.contains(uri))selected.remove(uri);else selected.add(uri);notifyDataSetChanged();updateStatus();return true;});
             h.cell.setOnClickListener(v->{if(!selected.isEmpty()){if(selected.contains(uri))selected.remove(uri);else selected.add(uri);notifyDataSetChanged();updateStatus();}else if(folder)loadDirectory(f);else openFile(f);});
         }
     }
+    private void loadExternalThumbnail(Uri uri,ImageView target){
+        final String key=uri.toString();target.setTag(key);
+        Bitmap cached=thumbnailCache.get(key);if(cached!=null){target.setImageBitmap(cached);return;}
+        target.setImageDrawable(null);
+        if(!pendingThumbs.add(key))return;
+        try{
+            thumbnailExecutor.execute(()->{
+                Bitmap bitmap=null;
+                try{if(android.os.Build.VERSION.SDK_INT>=29)bitmap=getContentResolver().loadThumbnail(uri,new android.util.Size(256,256),null);}
+                catch(Exception ignored){}
+                if(bitmap!=null){
+                    int longest=Math.max(bitmap.getWidth(),bitmap.getHeight());
+                    if(longest>320){float scale=320f/longest;Bitmap smaller=Bitmap.createScaledBitmap(bitmap,Math.max(1,Math.round(bitmap.getWidth()*scale)),Math.max(1,Math.round(bitmap.getHeight()*scale)),true);if(smaller!=bitmap)bitmap.recycle();bitmap=smaller;}
+                }
+                Bitmap result=bitmap;
+                main.post(()->{
+                    pendingThumbs.remove(key);
+                    if(result!=null&&!isFinishing()&&!isDestroyed()){
+                        thumbnailCache.put(key,result);
+                        if(key.equals(target.getTag()))target.setImageBitmap(result);
+                    }
+                });
+            });
+        }catch(RejectedExecutionException ignored){pendingThumbs.remove(key);}
+    }
     private void openFile(DocumentFile f){
-        String mime=getContentResolver().getType(f.getUri());if(mime==null)mime=mimeFromName(f.getName()==null?"":f.getName());
+        String name=f.getName()==null?"":f.getName();
+        String mime=getContentResolver().getType(f.getUri());if(mime==null)mime=mimeFromName(name);
+        if(mime.startsWith("image/")){
+            ArrayList<String> photos=new ArrayList<>();int start=0;
+            for(DocumentFile item:entries){
+                String itemName=item.getName()==null?"":item.getName();
+                String itemMime=getContentResolver().getType(item.getUri());if(itemMime==null)itemMime=mimeFromName(itemName);
+                if(!item.isDirectory()&&itemMime.startsWith("image/")){
+                    if(item.getUri().equals(f.getUri()))start=photos.size();
+                    photos.add(item.getUri().toString());
+                }
+            }
+            ViewerActivity.setPhotoItems(photos);
+            Intent viewer=new Intent(ExternalStorageActivity.this,ViewerActivity.class);
+            viewer.setData(f.getUri());viewer.putExtra("photo_index",start);
+            try{startActivity(viewer);}catch(Exception e){Toast.makeText(this,"No se pudo abrir la fotografía.",Toast.LENGTH_SHORT).show();}
+            return;
+        }
         Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(f.getUri(),mime);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try{startActivity(Intent.createChooser(i,"Abrir archivo"));}catch(Exception e){Toast.makeText(this,"No hay una aplicación compatible.",Toast.LENGTH_SHORT).show();}
+        try{startActivity(Intent.createChooser(i,"Abrir video con"));}catch(Exception e){Toast.makeText(this,"No hay un reproductor compatible.",Toast.LENGTH_SHORT).show();}
     }
 }
 
