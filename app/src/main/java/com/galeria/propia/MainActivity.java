@@ -433,7 +433,7 @@ public class MainActivity extends Activity {
             int done=0;
             for(Uri source: new ArrayList<>(pendingTransferUris)){
                 Photo p=findPhoto(source);if(p==null)continue;
-                String mime=p.video?"video/*":"image/*";
+                String mime=getContentResolver().getType(source);if(mime==null||mime.isEmpty())mime=p.video?"video/mp4":"image/jpeg";
                 String name=p.name==null?"archivo":p.name;
                 Uri dest=DocumentsContract.createDocument(getContentResolver(),parent,mime,name);
                 if(dest==null)continue;
