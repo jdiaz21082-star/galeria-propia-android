@@ -157,6 +157,15 @@ public class MainActivity extends Activity {
         }
     }
 
+    private android.graphics.drawable.LayerDrawable eloriaProgressDrawable(){
+        android.graphics.drawable.GradientDrawable track=new android.graphics.drawable.GradientDrawable();
+        track.setColor(0xff242424);track.setCornerRadius(8f);
+        android.graphics.drawable.GradientDrawable fill=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xffff3f9b,0xffa52cff,0xffff8a00,0xff315bff});
+        fill.setCornerRadius(8f);
+        android.graphics.drawable.LayerDrawable layers=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{track,new android.graphics.drawable.ClipDrawable(fill,Gravity.LEFT,android.graphics.drawable.ClipDrawable.HORIZONTAL)});
+        layers.setId(0,android.R.id.background);layers.setId(1,android.R.id.progress);return layers;
+    }
+
     private TextView text(String value,int size,int color){
         TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);return t;
     }
@@ -187,7 +196,7 @@ public class MainActivity extends Activity {
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
         transferProgress=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        transferProgress.setMax(100);transferProgress.setProgress(0);transferProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));transferProgress.setVisibility(View.GONE);
+        transferProgress.setMax(100);transferProgress.setProgress(0);transferProgress.setProgressDrawable(eloriaProgressDrawable());transferProgress.setVisibility(View.GONE);
         transferProgress.setPadding(16,0,16,0);
         root.addView(transferProgress,new LinearLayout.LayoutParams(-1,8));
         grid=new RecyclerView(this);grid.setBackgroundColor(BLACK);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
