@@ -311,6 +311,7 @@ public class MainActivity extends Activity {
             ArrayList<Album> foundAlbums=new ArrayList<>();
             java.util.LinkedHashMap<String,Album> albumMap=new java.util.LinkedHashMap<>();
             java.util.LinkedHashMap<String,Folder> folderMap=new java.util.LinkedHashMap<>();
+            HashSet<String> hiddenFolderPrefixes=hiddenFolderPrefixes();
             java.util.Set<String> volumes;
             if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q){
                 try{volumes=MediaStore.getExternalVolumeNames(this);}
@@ -355,6 +356,7 @@ public class MainActivity extends Activity {
                             if(path!=null){int slash=path.lastIndexOf("/");relative=slash>0?path.substring(0,slash+1):"";}else relative=folder+"/";
                         }
                         String folderKey=volumeName+"::"+relative;
+                        if(isHiddenFolderKey(folderKey,hiddenFolderPrefixes))continue;
                         Photo ph=new Photo(uri,c.getString(name),c.getLong(date),c.getLong(size),folder,albumKey,volumeName,path,folderKey,false);
                         found.add(ph);
                         Folder folderEntry=folderMap.get(folderKey);
@@ -383,6 +385,7 @@ public class MainActivity extends Activity {
                             String path=data>=0?c.getString(data):null;String relative=rel>=0?c.getString(rel):null;
                             if(relative==null||relative.isEmpty()){if(path!=null){int slash=path.lastIndexOf("/");relative=slash>0?path.substring(0,slash+1):"";}else relative=folder+"/";}
                             String folderKey=volumeName+"::"+relative;
+                            if(isHiddenFolderKey(folderKey,hiddenFolderPrefixes))continue;
                             found.add(new Photo(uri,c.getString(name),c.getLong(date),c.getLong(size),folder,albumKey,volumeName,path,folderKey,true));
                             Folder fe=folderMap.get(folderKey);
                             if(fe==null){String clean=relative.endsWith("/")?relative.substring(0,relative.length()-1):relative;int slash=clean.lastIndexOf("/");String display=slash>=0?clean.substring(slash+1):clean;if(display.isEmpty())display=folder;fe=new Folder(folderKey,volumeName+" / "+relative,display,uri);folderMap.put(folderKey,fe);}
@@ -418,6 +421,28 @@ public class MainActivity extends Activity {
           }
         });
     }
+    private HashSet<String> hiddenFolderPrefixes(){
+        HashSet<String> prefixes=new HashSet<>();
+        SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
+        for(String value:prefs.getStringSet("uris",new HashSet<>())){
+            try{
+                String documentId=DocumentsContract.getTreeDocumentId(Uri.parse(value));
+                int colon=documentId.indexOf(':');
+                if(colon<0)continue;
+                String volume=documentId.substring(0,colon);
+                if("primary".equalsIgnoreCase(volume))volume=MediaStore.VOLUME_EXTERNAL_PRIMARY;
+                String relative=documentId.substring(colon+1);
+                if(!relative.isEmpty()&&!relative.endsWith("/"))relative+="/";
+                prefixes.add(volume+"::"+relative);
+            }catch(Exception ignored){}
+        }
+        return prefixes;
+    }
+    private boolean isHiddenFolderKey(String folderKey,HashSet<String> prefixes){
+        for(String prefix:prefixes)if(folderKey.startsWith(prefix))return true;
+        return false;
+    }
+
     private HashSet<Uri> photoUris(){HashSet<Uri>s=new HashSet<>();for(Photo p:photos)s.add(p.uri);return s;}
     private void applySort(){
         Comparator<Photo> comp;
