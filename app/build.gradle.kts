@@ -7,8 +7,8 @@ android {
         applicationId = "com.galeria.propia.optimizacion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.18.0-otg-native-viewer-performance"
+        versionCode = 28
+        versionName = "0.18.1-video-thumbnails"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
