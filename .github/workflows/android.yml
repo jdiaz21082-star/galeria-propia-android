@@ -41,7 +41,7 @@ jobs:
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signature.txt
-          grep -F "Signer #1 certificate SHA-256 digest: da983540177f73e041409b1ab45898a46d93662d6fc0a7980c2d15432f880a8d" /tmp/apk-signature.txt
+          grep -F "Signer #1 certificate SHA-256 digest: da06f6d3d688f421a5155b08550b229eb3d86db372d97457bfc77cc1f06e4274" /tmp/apk-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='31' versionName='0.21.0-eloria'"
       - name: Upload APK
         uses: actions/upload-artifact@v4
