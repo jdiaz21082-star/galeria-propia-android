@@ -320,8 +320,12 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void showCatalogProgress(int value,int total,String label){
+        main.post(()->{if(isFinishing()||isDestroyed()||transferRunning)return;transferProgress.setIndeterminate(false);transferProgress.setMax(Math.max(1,total));transferProgress.setProgress(Math.min(value,Math.max(1,total)));transferProgress.setVisibility(View.VISIBLE);status.setText(label+" · "+Math.min(value,total)+" de "+total);});
+    }
     private void loadPhotos(){
         status.setText("Cargando catálogo…");
+        transferProgress.setIndeterminate(false);transferProgress.setMax(100);transferProgress.setProgress(0);transferProgress.setVisibility(View.VISIBLE);
         adapter.notifyDataSetChanged();
         scanExecutor.execute(()->{
           try{
@@ -353,6 +357,7 @@ public class MainActivity extends Activity {
                 };
                 try(Cursor c=getContentResolver().query(collection,projection,null,null,MediaStore.Images.Media.DATE_ADDED+" DESC")){
                     if(c==null)continue;
+                    final int imageTotal=c.getCount();showCatalogProgress(0,imageTotal,"Leyendo imágenes");int imageDone=0;
                     int id=c.getColumnIndexOrThrow(MediaStore.Images.Media._ID);
                     int name=c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME);
                     int date=c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED);
@@ -362,6 +367,7 @@ public class MainActivity extends Activity {
                     int data=c.getColumnIndex(MediaStore.Images.Media.DATA);
                     int rel=Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q?c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH):-1;
                     while(c.moveToNext()){
+                        imageDone++;if(imageDone==imageTotal||imageDone%20==0)showCatalogProgress(imageDone,imageTotal,"Leyendo imágenes");
                         String folder=c.getString(bucket);
                         if(folder==null||folder.isEmpty())folder="Otras fotografías";
                         String rawBucket=c.getString(bid);
@@ -393,11 +399,13 @@ public class MainActivity extends Activity {
                     :new String[]{MediaStore.Video.Media._ID,MediaStore.Video.Media.DISPLAY_NAME,MediaStore.Video.Media.DATE_ADDED,MediaStore.Video.Media.SIZE,MediaStore.Video.Media.BUCKET_DISPLAY_NAME,MediaStore.Video.Media.BUCKET_ID,MediaStore.Video.Media.DATA};
                 try(Cursor c=getContentResolver().query(videoCollection,vp,null,null,MediaStore.Video.Media.DATE_ADDED+" DESC")){
                     if(c!=null){
+                        final int videoTotal=c.getCount();showCatalogProgress(0,videoTotal,"Leyendo videos");int videoDone=0;
                         int id=c.getColumnIndexOrThrow(MediaStore.Video.Media._ID),name=c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME);
                         int date=c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED),size=c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE);
                         int bucket=c.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME),bid=c.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_ID);
                         int data=c.getColumnIndex(MediaStore.Video.Media.DATA),rel=Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q?c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH):-1;
                         while(c.moveToNext()){
+                            videoDone++;if(videoDone==videoTotal||videoDone%20==0)showCatalogProgress(videoDone,videoTotal,"Leyendo videos");
                             String folder=c.getString(bucket);if(folder==null||folder.isEmpty())folder="Otros videos";
                             String rawBucket=c.getString(bid);if(rawBucket==null)rawBucket=folder;
                             String albumKey=volumeName+"::"+rawBucket;Uri uri=ContentUris.withAppendedId(videoCollection,c.getLong(id));
@@ -435,6 +443,7 @@ public class MainActivity extends Activity {
                 folders.clear();folders.addAll(folderResult);applyFolderSort();rebuildFolderRows();
                 selected.retainAll(photoUris());
                 applySort();rebuildVisiblePhotos();
+                transferProgress.setProgress(100);transferProgress.setVisibility(View.GONE);
                 updateStatus();adapter.notifyDataSetChanged();
                 android.util.Log.i("GaleriaPropia","Catálogo listo: fotos="+photos.size()+" carpetas="+folders.size());
             });
@@ -442,7 +451,7 @@ public class MainActivity extends Activity {
             android.util.Log.e("GaleriaPropia","Falló la carga del catálogo",scanError);
             main.post(()->{
                 if(isFinishing()||isDestroyed())return;
-                status.setText("No se pudo completar la carga. Usa Actualizar para reintentar.");
+                transferProgress.setVisibility(View.GONE);status.setText("No se pudo completar la carga. Usa Actualizar para reintentar.");
                 adapter.notifyDataSetChanged();
             });
           }
