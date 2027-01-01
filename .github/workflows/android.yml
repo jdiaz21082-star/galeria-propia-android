@@ -47,11 +47,11 @@ jobs:
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='27' versionName='0.18.0-otg-native-viewer-performance'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.galeria.propia.optimizacion' versionCode='28' versionName='0.18.1-video-thumbnails'"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: galeria-propia-android-0.18.0-otg-native-viewer-performance
+          name: galeria-propia-android-0.18.1-video-thumbnails
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
