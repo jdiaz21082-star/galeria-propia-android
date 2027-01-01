@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
     private String activeAlbumId=null;
     // Folder navigation is independent from album navigation.
     private String activeFolderId=null;
-    private boolean ascending=false;
+    private boolean ascending=true;
     private int columns=3;
     private boolean dragSelecting=false;
     private ScaleGestureDetector scaleDetector;
