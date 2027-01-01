@@ -39,7 +39,7 @@ import java.util.concurrent.Executors;
  */
 public class ExternalStorageActivity extends Activity {
     private static final int BLACK=Color.BLACK, WHITE=Color.WHITE, MUTED=0xffaaaaaa;
-    private static final int PICK_EXTERNAL=71, PICK_INTERNAL_DEST=72, PICK_INTERNAL_SOURCE=73;
+    private static final int PICK_EXTERNAL=71, PICK_INTERNAL_DEST=72, PICK_INTERNAL_SOURCE=73, PICK_INTERNAL_FILES=74;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ArrayList<DocumentFile> entries=new ArrayList<>();
@@ -109,7 +109,15 @@ public class ExternalStorageActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(result!=RESULT_OK||data==null)return;
+        if(request==PICK_INTERNAL_FILES){
+            ArrayList<Uri> picked=new ArrayList<>();
+            if(data.getClipData()!=null){for(int n=0;n<data.getClipData().getItemCount();n++)picked.add(data.getClipData().getItemAt(n).getUri());}
+            else if(data.getData()!=null)picked.add(data.getData());
+            if(!picked.isEmpty()&&current!=null)transferUrisToExternal(picked,current,pendingMove);
+            return;
+        }
+        if(data.getData()==null)return;
         Uri uri=data.getData();
         int flags=data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         try{getContentResolver().takePersistableUriPermission(uri,flags);}catch(Exception ignored){}
@@ -170,13 +178,48 @@ public class ExternalStorageActivity extends Activity {
     }
     private void pickInternalSource(){
         if(current==null){Toast.makeText(this,"Primero conecta una unidad externa.",Toast.LENGTH_SHORT).show();return;}
-        new AlertDialog.Builder(this).setTitle("Transferir desde el teléfono")
-            .setItems(new String[]{"Copiar carpeta al dispositivo externo","Mover carpeta al dispositivo externo"},(d,which)->{
-                pendingMove=which==1;
-                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                startActivityForResult(i,PICK_INTERNAL_SOURCE);
+        new AlertDialog.Builder(this).setTitle("Seleccionar contenido del teléfono")
+            .setItems(new String[]{"Fotos y videos seleccionados","Carpeta completa"},(d,which)->{
+                new AlertDialog.Builder(this).setTitle("Tipo de transferencia")
+                    .setItems(new String[]{"Copiar","Mover"},(d2,moveChoice)->{
+                        pendingMove=moveChoice==1;
+                        Intent i;
+                        if(which==0){i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);i.addCategory(Intent.CATEGORY_OPENABLE);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);startActivityForResult(i,PICK_INTERNAL_FILES);}
+                        else{i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(i,PICK_INTERNAL_SOURCE);}
+                    }).show();
             }).show();
+    }
+    private void transferUrisToExternal(List<Uri> sources,DocumentFile destination,boolean move){
+        if(busy)return;busy=true;progress.setVisibility(View.VISIBLE);progress.setIndeterminate(true);status.setText("Transfiriendo archivos seleccionados…");
+        io.execute(()->{
+            int copied=0;String problem=null;
+            try{
+                for(Uri uri:sources){
+                    String name=displayName(uri);String mime=getContentResolver().getType(uri);if(mime==null)mime=mimeFromName(name);
+                    String destName=uniqueName(destination,name);DocumentFile target=destination.createFile(mime,destName);
+                    if(target==null)throw new java.io.IOException("No se pudo crear "+name);
+                    try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=getContentResolver().openOutputStream(target.getUri(),"w")){
+                        if(in==null||out==null)throw new java.io.IOException("No se pudo leer "+name);
+                        byte[] buffer=new byte[1024*1024];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);out.flush();
+                    }
+                    copied++;
+                    if(move&&!DocumentsContract.deleteDocument(getContentResolver(),uri))throw new java.io.IOException("Se copió "+name+", pero Android no permitió eliminar el original.");
+                }
+            }catch(Exception e){problem=e.getMessage();}
+            final int done=copied;final String issue=problem;
+            main.post(()->{busy=false;progress.setVisibility(View.GONE);status.setText(issue==null?"Transferencia completada · "+done+" archivos":"Transferencia parcial · "+done+" copiados. "+issue);Toast.makeText(this,issue==null?"Transferencia completada":"Transferencia parcial: "+issue,Toast.LENGTH_LONG).show();if(current!=null)loadDirectory(current);});
+        });
+    }
+    private String displayName(Uri uri){
+        try(android.database.Cursor c=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(c!=null&&c.moveToFirst()){int col=c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);if(col>=0)return c.getString(col);}
+        }catch(Exception ignored){}
+        String last=uri.getLastPathSegment();return last==null?"archivo":last;
+    }
+    private String uniqueName(DocumentFile destination,String name){
+        if(destination.findFile(name)==null)return name;
+        int dot=name.lastIndexOf(".");String stem=dot>0?name.substring(0,dot):name,ext=dot>0?name.substring(dot):"";int n=1;String candidate;
+        do{candidate=stem+" ("+(n++)+")"+ext;}while(destination.findFile(candidate)!=null);return candidate;
     }
     private void transferSelectedTo(DocumentFile destination,boolean move){
         ArrayList<DocumentFile> sources=new ArrayList<>();for(DocumentFile f:entries)if(selected.contains(f.getUri()))sources.add(f);
