@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private final ArrayList<Photo> visiblePhotos=new ArrayList<>();
     private final ArrayList<Album> albums=new ArrayList<>();
     private final ArrayList<Folder> folders=new ArrayList<>();
+    private final ArrayList<Object> folderRows=new ArrayList<>();
     private final HashSet<Uri> selected=new HashSet<>();
     private final HashSet<String> selectedFolderIds=new HashSet<>();
     private final ArrayList<String> pendingHideFolderIds=new ArrayList<>();
@@ -73,6 +74,7 @@ public class MainActivity extends Activity {
     };
     private RecyclerView grid;
     private PhotoAdapter adapter;
+    private android.widget.ProgressBar transferProgress;
     private TextView title,status,photosTab,albumsTab,foldersTab;
     private boolean albumMode=false,folderMode=true;
     private int lastPermissionState=0;
@@ -180,8 +182,16 @@ public class MainActivity extends Activity {
         folderMode=true;albumMode=false;activeAlbumId=null;activeFolderId=null;
         View line=new View(this);line.setBackgroundColor(0xff242424);root.addView(line,new LinearLayout.LayoutParams(-1,1));
         status=text("Cargando fotografías…",12,MUTED);status.setPadding(16,6,16,6);root.addView(status);
+        transferProgress=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        transferProgress.setMax(100);transferProgress.setProgress(0);transferProgress.setVisibility(View.GONE);
+        transferProgress.setPadding(16,0,16,0);
+        root.addView(transferProgress,new LinearLayout.LayoutParams(-1,8));
         grid=new RecyclerView(this);grid.setBackgroundColor(BLACK);grid.setClipToPadding(false);grid.setPadding(2,2,2,2);
-        grid.setLayoutManager(new GridLayoutManager(this,folderMode?2:columns));
+        GridLayoutManager layoutManager=new GridLayoutManager(this,folderMode?2:columns);
+        layoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup(){
+            @Override public int getSpanSize(int position){return folderMode&&position<folderRows.size()&&folderRows.get(position) instanceof String?2:1;}
+        });
+        grid.setLayoutManager(layoutManager);
         grid.setItemAnimator(null);
         adapter=new PhotoAdapter();grid.setAdapter(adapter);
         grid.setOnTouchListener((v,e)->{scaleDetector.onTouchEvent(e);return false;});
@@ -402,7 +412,7 @@ public class MainActivity extends Activity {
                 if(isFinishing()||isDestroyed())return;
                 photos.clear();photos.addAll(result);
                 albums.clear();albums.addAll(albumResult);applyAlbumSort();
-                folders.clear();folders.addAll(folderResult);applyFolderSort();
+                folders.clear();folders.addAll(folderResult);applyFolderSort();rebuildFolderRows();
                 selected.retainAll(photoUris());
                 applySort();rebuildVisiblePhotos();
                 updateStatus();adapter.notifyDataSetChanged();
@@ -450,10 +460,43 @@ public class MainActivity extends Activity {
         Collections.sort(photos,comp);
         rebuildVisiblePhotos();
     }
+    private String folderVolumeId(Folder folder){
+        int split=folder.id.indexOf("::");return split>0?folder.id.substring(0,split):"external_primary";
+    }
+    private boolean isPhoneVolume(String volume){return "external_primary".equalsIgnoreCase(volume)||"external".equalsIgnoreCase(volume);}
+    private String externalVolumeLabel(String volume){
+        try{
+            android.os.storage.StorageManager manager=(android.os.storage.StorageManager)getSystemService(STORAGE_SERVICE);
+            if(manager!=null)for(android.os.storage.StorageVolume storage:manager.getStorageVolumes()){
+                String uuid=storage.getUuid();
+                if(uuid!=null&&uuid.equalsIgnoreCase(volume))return storage.getDescription(this);
+            }
+        }catch(Exception ignored){}
+        return "Dispositivo externo";
+    }
+    private void rebuildFolderRows(){
+        folderRows.clear();String previous=null;
+        for(Folder folder:folders){
+            String volume=folderVolumeId(folder);
+            if(!volume.equals(previous)){
+                folderRows.add(isPhoneVolume(volume)?"ALMACENAMIENTO DEL TELÉFONO":"ALMACENAMIENTO EXTERNO · "+externalVolumeLabel(volume));
+                previous=volume;
+            }
+            folderRows.add(folder);
+        }
+    }
     private void applyFolderSort(){
-        Comparator<Folder> comp=Comparator.comparing(f->f.displayName==null?"":f.displayName.toLowerCase(Locale.ROOT));
-        if(!folderAscending)comp=comp.reversed();
+        Comparator<Folder> comp=(a,b)->{
+            String av=folderVolumeId(a),bv=folderVolumeId(b);
+            boolean ap=isPhoneVolume(av),bp=isPhoneVolume(bv);
+            if(ap!=bp)return ap?-1:1;
+            if(!ap){int byVolume=av.compareToIgnoreCase(bv);if(byVolume!=0)return byVolume;}
+            String an=a.displayName==null?"":a.displayName.toLowerCase(Locale.ROOT);
+            String bn=b.displayName==null?"":b.displayName.toLowerCase(Locale.ROOT);
+            return folderAscending?an.compareTo(bn):bn.compareTo(an);
+        };
         Collections.sort(folders,comp);
+        rebuildFolderRows();
     }
     private void applyAlbumSort(){
         Comparator<Album> comp=Comparator.comparing(a->a.name==null?"":a.name.toLowerCase(Locale.ROOT));
@@ -462,10 +505,10 @@ public class MainActivity extends Activity {
     }
     private void showMainMenu(View anchor){
         PopupMenu pm=new PopupMenu(this,anchor);
-        String[] items={"Carpetas","Almacenamiento externo","Buscar","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
+        String[] items={"Carpetas","Buscar","Ordenar","Tamaño de miniaturas","Actualizar","Acerca de"};
         for(int i=0;i<items.length;i++)pm.getMenu().add(0,i,i,items[i]);
         pm.setOnMenuItemClickListener(item->{switch(item.getItemId()){
-            case 0:setFolderMode();return true;case 1:startActivity(new Intent(this,ExternalStorageActivity.class));return true;case 2:showSearch();return true;case 3:showSort(anchor);return true;case 4:chooseColumns();return true;case 5:loadPhotos();return true;case 6:about();return true;}return false;});
+            case 0:setFolderMode();return true;case 1:showSearch();return true;case 2:showSort(anchor);return true;case 3:chooseColumns();return true;case 4:loadPhotos();return true;case 5:about();return true;}return false;});
         pm.show();
     }
     private void showOptions(View anchor){
@@ -652,7 +695,8 @@ public class MainActivity extends Activity {
         pendingTransferUris.clear();pendingTransfer="";
         if(total==0)return;
         transferRunning=true;grid.setEnabled(false);
-        status.setText("Transfiriendo "+total+" archivo(s)...");
+        transferProgress.setMax(total);transferProgress.setProgress(0);transferProgress.setVisibility(View.VISIBLE);
+        status.setText("Transfiriendo 0 de "+total+" archivo(s)…");
         try{
             transferExecutor.execute(()->{
                 int done=0,failed=0,deleted=0;
@@ -677,6 +721,8 @@ public class MainActivity extends Activity {
                         if(dest!=null)try{DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}
                         android.util.Log.e("GaleriaPropia","Error al transferir "+item.uri,copyError);
                     }
+                    final int progressDone=done+failed,progressTotal=total;
+                    main.post(()->{if(transferProgress!=null){transferProgress.setMax(progressTotal);transferProgress.setProgress(progressDone);}status.setText("Transfiriendo "+progressDone+" de "+progressTotal+" archivo(s)…");});
                 }
                 if(moving&&done==total&&Build.VERSION.SDK_INT<30){
                     for(Uri uri:sourceUris){
@@ -698,7 +744,7 @@ public class MainActivity extends Activity {
                             Toast.makeText(this,"Las copias se completaron, pero los originales se conservaron porque Android no autorizó eliminarlos.",Toast.LENGTH_LONG).show();
                         }
                     }else{
-                        grid.setEnabled(true);
+                        grid.setEnabled(true);transferProgress.setVisibility(View.GONE);
                         if(moving&&completed==total&&total>0&&deletedCount==total){
                             selected.clear();loadPhotos();
                             Toast.makeText(this,"Movimiento completado.",Toast.LENGTH_LONG).show();
@@ -713,7 +759,7 @@ public class MainActivity extends Activity {
                 });
             });
         }catch(RejectedExecutionException rejected){
-            transferRunning=false;grid.setEnabled(true);
+            transferRunning=false;grid.setEnabled(true);transferProgress.setVisibility(View.GONE);
             Toast.makeText(this,"No se pudo iniciar la transferencia. Inténtalo de nuevo.",Toast.LENGTH_LONG).show();
         }
     }
@@ -848,7 +894,7 @@ public class MainActivity extends Activity {
         }
         if(requestCode==DELETE_REQUEST){
             boolean wasTransfer=transferAwaitingDelete;
-            transferAwaitingDelete=false;pendingTransferUris.clear();grid.setEnabled(true);
+            transferAwaitingDelete=false;pendingTransferUris.clear();grid.setEnabled(true);transferProgress.setVisibility(View.GONE);
             if(resultCode==RESULT_OK){selected.clear();loadPhotos();Toast.makeText(this,"Elementos eliminados.",Toast.LENGTH_SHORT).show();}
             else if(wasTransfer)Toast.makeText(this,"Los originales se conservaron; las copias siguen en el destino.",Toast.LENGTH_LONG).show();
             updateStatus();
@@ -1004,11 +1050,13 @@ public class MainActivity extends Activity {
             }
         }
 
+        private static final int TYPE_SECTION=4;
         @Override public int getItemCount(){
-            return folderMode?folders.size():(albumMode?albums.size():visiblePhotos.size());
+            return folderMode?folderRows.size():(albumMode?albums.size():visiblePhotos.size());
         }
 
         @Override public int getItemViewType(int position){
+            if(folderMode&&folderRows.get(position) instanceof String)return TYPE_SECTION;
             return folderMode?TYPE_FOLDER:(albumMode?TYPE_ALBUM:TYPE_PHOTO);
         }
 
@@ -1056,13 +1104,23 @@ public class MainActivity extends Activity {
         }
 
         @Override public void onBindViewHolder(PhotoHolder holder,int position){
+            if(folderMode&&folderRows.get(position) instanceof String){
+                ViewGroup.LayoutParams headerLp=holder.cell.getLayoutParams();
+                if(headerLp!=null){headerLp.height=(int)(42*getResources().getDisplayMetrics().density);holder.cell.setLayoutParams(headerLp);}
+                holder.cell.setBackgroundColor(0xff171717);holder.image.setVisibility(View.GONE);holder.previewGrid.setVisibility(View.GONE);
+                holder.videoMark.setVisibility(View.GONE);holder.selectionMark.setVisibility(View.GONE);
+                holder.label.setVisibility(View.VISIBLE);holder.label.setGravity(Gravity.CENTER_VERTICAL);holder.label.setText("  "+folderRows.get(position));
+                holder.label.setTextSize(12);holder.label.setTextColor(0xffcccccc);holder.label.setPadding(12,0,8,0);holder.label.setBackgroundColor(0xff171717);
+                holder.cell.setOnClickListener(null);holder.cell.setOnLongClickListener(null);holder.cell.setContentDescription((String)folderRows.get(position));
+                return;
+            }
             int targetHeight=Math.max(1,getResources().getDisplayMetrics().widthPixels/(folderMode?2:columns));
             ViewGroup.LayoutParams current=holder.cell.getLayoutParams();
             if(current instanceof RecyclerView.LayoutParams&&current.height!=targetHeight){
                 current.height=targetHeight;holder.cell.setLayoutParams(current);
             }
             if(folderMode){
-                Folder folder=folders.get(position);
+                Folder folder=(Folder)folderRows.get(position);
                 holder.videoMark.setVisibility(View.GONE);
                 holder.selectionMark.setVisibility(selectedFolderIds.contains(folder.id)?View.VISIBLE:View.GONE);
                 holder.label.setVisibility(View.VISIBLE);
