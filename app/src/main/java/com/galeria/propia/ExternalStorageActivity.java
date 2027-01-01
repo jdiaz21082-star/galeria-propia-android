@@ -56,7 +56,7 @@ public class ExternalStorageActivity extends Activity {
     private static final int PICK_EXTERNAL=71, PICK_INTERNAL_DEST=72, PICK_INTERNAL_SOURCE=73, PICK_INTERNAL_FILES=74;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     // Keep thumbnail work separate from directory scans and file transfers.
-    private final ThreadPoolExecutor thumbnailExecutor=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(48),r->{Thread t=new Thread(r,"otg-gallery-thumbnail");t.setPriority(Thread.MIN_PRIORITY);return t;},new ThreadPoolExecutor.DiscardOldestPolicy());
+    private final ThreadPoolExecutor thumbnailExecutor=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(48),r->{Thread t=new Thread(r,"otg-gallery-thumbnail");t.setPriority(Thread.MIN_PRIORITY);return t;},new ThreadPoolExecutor.AbortPolicy());
     private final java.util.Set<String> pendingThumbs=ConcurrentHashMap.newKeySet();
     private final LruCache<String,Bitmap> thumbnailCache=new LruCache<String,Bitmap>(20*1024*1024){@Override protected int sizeOf(String key,Bitmap value){return value.getByteCount();}};
     private final Handler main=new Handler(Looper.getMainLooper());
