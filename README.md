@@ -21,3 +21,6 @@ Android Gradle Plugin 8.9.2, compileSdk 35, minSdk 26. No se declara APK compila
 
 Rama de trabajo: `interfaz-gestos-videos`. Incluye visor con zoom por doble toque, desplazamiento y navegación lateral; catálogo de videos con apertura mediante reproductor externo; interfaz negro AMOLED con acento rojo.
 La base estable 0.8.0 se conserva en `estable-0.8.0-recycler`.
+
+
+OTG preview 0.18.0: native photo viewer integration and lower-impact asynchronous thumbnail loading.
